@@ -8,12 +8,13 @@ from dataclasses import dataclass
 from typing import Any
 
 import fastapi.routing
-from fastapi import FastAPI
+from fastapi import APIRouter, FastAPI
 from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.routing import BaseRoute, Mount
 
+from fastapi_permission_management.api.permissions import PermissionManagementPermissions
 from fastapi_permission_management.cache import PermissionCache
 from fastapi_permission_management.checker import PermissionChecker
 from fastapi_permission_management.definition_manager import PermissionDefinitionManager
@@ -27,6 +28,7 @@ from fastapi_permission_management.exceptions import RoutePermissionError
 from fastapi_permission_management.manager import PermissionManager
 from fastapi_permission_management.stores.sqlalchemy import (
     SqlAlchemyPermissionGrantStore,
+    SqlAlchemyRoleStore,
     SqlAlchemyUserRoleStore,
 )
 from fastapi_permission_management.value_providers import (
@@ -97,6 +99,22 @@ class PermissionsModule:
             self.definitions, SqlAlchemyPermissionGrantStore(session), self.cache
         )
 
+    def create_role_store(self, session: AsyncSession) -> SqlAlchemyRoleStore:
+        return SqlAlchemyRoleStore(session)
+
+    def create_user_role_store(self, session: AsyncSession) -> SqlAlchemyUserRoleStore:
+        return SqlAlchemyUserRoleStore(session)
+
+    @property
+    def router(self) -> APIRouter:
+        """The management router (include it with ``app.include_router``).
+
+        Every endpoint is protected by the ``PermissionManagement.*`` permissions.
+        """
+        from fastapi_permission_management.api.router import get_permissions_router
+
+        return get_permissions_router(self.role_source)
+
     def validate_routes(self, app: FastAPI) -> None:
         """Raise ``RoutePermissionError`` naming every route using an undefined permission."""
         problems: list[tuple[str, str]] = []
@@ -127,8 +145,11 @@ def setup_permissions(
     User, Role, Client chain. Routes are scanned at startup (and by ``validate_routes``);
     undefined permissions raise ``RoutePermissionError``.
     """
+    all_providers = list(providers)
+    if not any(isinstance(p, PermissionManagementPermissions) for p in all_providers):
+        all_providers.append(PermissionManagementPermissions())  # guards the management router
     module = PermissionsModule(
-        definitions=PermissionDefinitionManager(providers),
+        definitions=PermissionDefinitionManager(all_providers),
         cache=cache,
         role_source=role_source,
         value_providers=value_providers,
