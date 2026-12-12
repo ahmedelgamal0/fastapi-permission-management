@@ -36,9 +36,6 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-          # Don't leave GITHUB_TOKEN in git config: pushes must use the Claude app token,
-          # otherwise CI/review on the pushed commit are held as 'action_required'.
-          persist-credentials: false
 
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --all-extras
