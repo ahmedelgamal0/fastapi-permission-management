@@ -26,6 +26,9 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_branch }}
           fetch-depth: 0
+          # Don't leave GITHUB_TOKEN in git config: pushes must use the Claude app token,
+          # otherwise CI/review on the pushed commit are held as 'action_required'.
+          persist-credentials: false
 
       - name: Check fix-attempt budget
         id: budget
