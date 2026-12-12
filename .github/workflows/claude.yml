@@ -45,6 +45,12 @@ jobs:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           label_trigger: agent:implement
+          allowed_bots: "claude[bot]"
+          # PRs here are opened by our own implementer agent (claude[bot]); private repo with
+          # trusted writers only, so let agents run the test suite on those branches.
+          restrict_untrusted_prs: "false"
+          # No AI attribution in commits or PR bodies.
+          settings: '{"attribution": {"commit": "", "pr": ""}, "includeCoAuthoredBy": false}'
           track_progress: true
           additional_permissions: |
             actions: read
