@@ -20,11 +20,20 @@ class BookStore(PermissionDefinitionProvider):
 
 
 class Other(PermissionDefinitionProvider):
+    def __init__(self, name: str, group: str = "Other") -> None:
+        self.name = name
+        self.group = group
+
+    def define(self, ctx: PermissionDefinitionContext) -> None:
+        ctx.add_group(self.group).add_permission(self.name)
+
+
+class Extender(PermissionDefinitionProvider):
     def __init__(self, name: str) -> None:
         self.name = name
 
     def define(self, ctx: PermissionDefinitionContext) -> None:
-        ctx.add_group("Other").add_permission(self.name)
+        ctx.get_group("Shared").add_permission(self.name)
 
 
 def test_nested_children_resolve_parent() -> None:
@@ -61,7 +70,24 @@ def test_unknown_name() -> None:
 
 def test_duplicate_across_providers() -> None:
     with pytest.raises(DuplicatePermissionError):
-        PermissionDefinitionManager([Other("X.Y"), Other("X.Y")])
+        PermissionDefinitionManager([Other("X.Y", "G1"), Other("X.Y", "G2")])
+
+
+def test_duplicate_via_shared_group() -> None:
+    with pytest.raises(DuplicatePermissionError):
+        PermissionDefinitionManager([Other("A", "Shared"), Extender("A")])
+
+
+def test_providers_extend_same_group_via_get_group() -> None:
+    mgr = PermissionDefinitionManager([Other("Shared.A", "Shared"), Extender("Shared.B")])
+    assert [g.name for g in mgr.get_groups()] == ["Shared"]
+    assert [p.name for p in mgr.get_all()] == ["Shared.A", "Shared.B"]
+
+
+def test_permission_name_may_equal_group_name() -> None:
+    mgr = PermissionDefinitionManager([Other("Same", "Same")])
+    assert [g.name for g in mgr.get_groups()] == ["Same"]
+    assert mgr.get("Same").name == "Same"
 
 
 def test_duplicate_across_groups() -> None:

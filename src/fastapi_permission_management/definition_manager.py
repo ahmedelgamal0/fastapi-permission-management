@@ -17,7 +17,12 @@ from fastapi_permission_management.exceptions import (
 
 
 class PermissionDefinitionManager:
-    """Runs providers once, flattens the tree and rejects duplicate names."""
+    """Runs providers once, flattens the tree and rejects duplicate names.
+
+    Definitions are treated as frozen once the manager is built: the registry
+    is not updated if a definition is later mutated (e.g. ``add_child()`` or
+    changing ``is_enabled``). A child added afterwards is simply undefined.
+    """
 
     def __init__(self, providers: Iterable[PermissionDefinitionProvider]) -> None:
         ctx = PermissionDefinitionContext()
