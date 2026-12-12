@@ -2,6 +2,12 @@
 
 from importlib.metadata import PackageNotFoundError, version
 
+from fastapi_permission_management.cache import (
+    InMemoryPermissionCache,
+    PermissionCache,
+    RedisPermissionCache,
+)
+from fastapi_permission_management.checker import PermissionChecker
 from fastapi_permission_management.definition_manager import PermissionDefinitionManager
 from fastapi_permission_management.definitions import (
     MultiTenancySide,
@@ -15,6 +21,7 @@ from fastapi_permission_management.exceptions import (
     PermissionManagementError,
     PermissionNotDefinedError,
 )
+from fastapi_permission_management.principal import CurrentPrincipal
 from fastapi_permission_management.stores import (
     InMemoryPermissionGrantStore,
     InMemoryRoleStore,
@@ -25,6 +32,13 @@ from fastapi_permission_management.stores import (
     RoleStore,
     UserRoleStore,
 )
+from fastapi_permission_management.value_providers import (
+    ClientPermissionValueProvider,
+    PermissionGrantResult,
+    PermissionValueProvider,
+    RolePermissionValueProvider,
+    UserPermissionValueProvider,
+)
 
 try:
     __version__ = version("fastapi-permission-management")
@@ -32,22 +46,32 @@ except PackageNotFoundError:  # pragma: no cover - running from a source tree wi
     __version__ = "0.0.0"
 
 __all__ = [
+    "ClientPermissionValueProvider",
+    "CurrentPrincipal",
     "DuplicatePermissionError",
+    "InMemoryPermissionCache",
     "InMemoryPermissionGrantStore",
     "InMemoryRoleStore",
     "InMemoryUserRoleStore",
     "MultiTenancySide",
+    "PermissionCache",
+    "PermissionChecker",
     "PermissionDefinition",
     "PermissionDefinitionContext",
     "PermissionDefinitionManager",
     "PermissionDefinitionProvider",
     "PermissionGrant",
+    "PermissionGrantResult",
     "PermissionGrantStore",
     "PermissionGroup",
     "PermissionManagementError",
     "PermissionNotDefinedError",
+    "PermissionValueProvider",
+    "RedisPermissionCache",
     "Role",
+    "RolePermissionValueProvider",
     "RoleStore",
+    "UserPermissionValueProvider",
     "UserRoleStore",
     "__version__",
 ]
