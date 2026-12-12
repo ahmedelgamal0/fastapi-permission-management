@@ -24,7 +24,7 @@ Tables `perm_roles`, `perm_user_roles` and `perm_grants` live in their own `Meta
 ```python
 from fastapi_permission_management.stores.sqlalchemy import create_all, merge_metadata
 
-await create_all(engine)            # quick start / tests
+await create_all(engine)  # quick start / tests
 ```
 
 With Alembic, merge the tables into your metadata before autogenerate runs (`migrations/env.py`):
