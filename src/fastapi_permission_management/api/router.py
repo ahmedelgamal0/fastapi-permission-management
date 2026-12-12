@@ -73,6 +73,19 @@ async def _commit(
             await module.cache.invalidate(provider_name, provider_key, tenant_id)
 
 
+async def _rollback(
+    session: Any,
+    module: PermissionsModule,
+    keys: set[tuple[str, str]],
+    tenant_id: str | None,
+) -> None:
+    """Roll back and drop any cache entries filled from the uncommitted state."""
+    await session.rollback()
+    if module.cache is not None:
+        for provider_name, provider_key in keys:
+            await module.cache.invalidate(provider_name, provider_key, tenant_id)
+
+
 async def _get_tenant_role(
     session: Any, module: PermissionsModule, role_id: str, tenant_id: str | None
 ) -> Role:
@@ -151,6 +164,9 @@ def get_permissions_router(role_source: RoleSource = "principal") -> APIRouter:
     ) -> Response:
         module = _module(request)
         manager = module.create_manager(session)
+        allowed = [p.name for p in module.create_providers(session)]
+        if provider_name not in allowed:
+            raise HTTPException(422, f"Unknown provider '{provider_name}'. Allowed: {allowed}.")
         try:
             # Validate everything first so a bad entry never leaves a partial write behind.
             for u in updates:
@@ -216,18 +232,25 @@ def get_permissions_router(role_source: RoleSource = "principal") -> APIRouter:
         if role.is_static and body.name != old_name:
             raise HTTPException(status.HTTP_409_CONFLICT, "Static roles cannot be renamed.")
         role.name, role.is_default, role.is_public = body.name, body.is_default, body.is_public
-        try:
-            updated = await module.create_role_store(session).update(role)
-        except ValueError as exc:
-            raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
         keys: set[tuple[str, str]] = set()
-        if updated.name != old_name:  # grants are keyed by role name: move them along
-            manager = module.create_manager(session)
-            for info in await manager.get_all(ROLE_PROVIDER, old_name, tenant_id):
-                if info.is_granted:
-                    await manager.revoke(info.name, ROLE_PROVIDER, old_name, tenant_id)
-                    await manager.grant(info.name, ROLE_PROVIDER, updated.name, tenant_id)
-            keys = {(ROLE_PROVIDER, old_name), (ROLE_PROVIDER, updated.name)}
+        try:
+            try:
+                updated = await module.create_role_store(session).update(role)
+            except ValueError as exc:
+                raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+            if updated.name != old_name:  # grants and assignments are keyed by name: move both
+                keys = {(ROLE_PROVIDER, old_name), (ROLE_PROVIDER, updated.name)}
+                manager = module.create_manager(session)
+                for info in await manager.get_all(ROLE_PROVIDER, old_name, tenant_id):
+                    if info.is_granted:
+                        await manager.revoke(info.name, ROLE_PROVIDER, old_name, tenant_id)
+                        await manager.grant(info.name, ROLE_PROVIDER, updated.name, tenant_id)
+                await module.create_user_role_store(session).rename_role(
+                    old_name, updated.name, tenant_id
+                )
+        except BaseException:
+            await _rollback(session, module, keys, tenant_id)  # no half-moved state
+            raise
         await _commit(session, module, keys, tenant_id)
         return _role_dto(updated)
 
@@ -243,13 +266,22 @@ def get_permissions_router(role_source: RoleSource = "principal") -> APIRouter:
         role = await _get_tenant_role(session, module, role_id, tenant_id)
         if role.is_static:
             raise HTTPException(status.HTTP_409_CONFLICT, "Static roles cannot be deleted.")
-        await module.create_role_store(session).delete(role.id)
-        # Drop its grants so a role later created with the same name starts empty.
-        manager = module.create_manager(session)
-        for info in await manager.get_all(ROLE_PROVIDER, role.name, tenant_id):
-            if info.is_granted:
-                await manager.revoke(info.name, ROLE_PROVIDER, role.name, tenant_id)
-        await _commit(session, module, {(ROLE_PROVIDER, role.name)}, tenant_id)
+        keys = {(ROLE_PROVIDER, role.name)}
+        try:
+            await module.create_role_store(session).delete(role.id)
+            # Drop its grants and member assignments so a role later created with the same
+            # name starts empty and nobody inherits it.
+            manager = module.create_manager(session)
+            for info in await manager.get_all(ROLE_PROVIDER, role.name, tenant_id):
+                if info.is_granted:
+                    await manager.revoke(info.name, ROLE_PROVIDER, role.name, tenant_id)
+            await module.create_user_role_store(session).remove_role_from_all_users(
+                role.name, tenant_id
+            )
+        except BaseException:
+            await _rollback(session, module, keys, tenant_id)
+            raise
+        await _commit(session, module, keys, tenant_id)
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     if role_source in ("store", "both"):

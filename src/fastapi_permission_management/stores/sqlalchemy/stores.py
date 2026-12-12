@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Collection
 from typing import Any
 
-from sqlalchemy import ColumnElement, delete, select
+from sqlalchemy import ColumnElement, delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
@@ -249,5 +249,36 @@ class SqlAlchemyUserRoleStore:
         self._session.add_all(
             UserRoleModel(user_id=user_id, tenant_id=tenant_id, role_name=r)
             for r in dict.fromkeys(roles)
+        )
+        await self._session.flush()
+
+    async def remove_role_from_all_users(self, role_name: str, tenant_id: str | None) -> None:
+        await self._session.execute(
+            delete(UserRoleModel).where(
+                UserRoleModel.role_name == role_name,
+                _tenant_is(UserRoleModel.tenant_id, tenant_id),
+            )
+        )
+        await self._session.flush()
+
+    async def rename_role(self, old_name: str, new_name: str, tenant_id: str | None) -> None:
+        # Drop old rows of users who already hold the new name (avoids a unique violation).
+        holders = select(UserRoleModel.user_id).where(
+            UserRoleModel.role_name == new_name, _tenant_is(UserRoleModel.tenant_id, tenant_id)
+        )
+        await self._session.execute(
+            delete(UserRoleModel).where(
+                UserRoleModel.role_name == old_name,
+                _tenant_is(UserRoleModel.tenant_id, tenant_id),
+                UserRoleModel.user_id.in_(holders),
+            )
+        )
+        await self._session.execute(
+            update(UserRoleModel)
+            .where(
+                UserRoleModel.role_name == old_name,
+                _tenant_is(UserRoleModel.tenant_id, tenant_id),
+            )
+            .values(role_name=new_name)
         )
         await self._session.flush()

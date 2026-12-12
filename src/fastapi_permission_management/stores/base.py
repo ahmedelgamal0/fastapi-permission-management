@@ -94,3 +94,11 @@ class UserRoleStore(Protocol):
     async def set_roles(self, user_id: str, tenant_id: str | None, roles: Collection[str]) -> None:
         """Replace the user's roles with ``roles``."""
         ...
+
+    async def remove_role_from_all_users(self, role_name: str, tenant_id: str | None) -> None:
+        """Remove every assignment of ``role_name`` in this tenant."""
+        ...
+
+    async def rename_role(self, old_name: str, new_name: str, tenant_id: str | None) -> None:
+        """Move every assignment of ``old_name`` to ``new_name`` in this tenant."""
+        ...

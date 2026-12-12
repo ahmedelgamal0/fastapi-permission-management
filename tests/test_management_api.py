@@ -9,6 +9,7 @@ from typing import Any
 import httpx
 import pytest
 from fastapi import Depends, FastAPI, Header
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from fastapi_permission_management import (
@@ -25,7 +26,12 @@ from fastapi_permission_management import (
     require_permission,
     setup_permissions,
 )
-from fastapi_permission_management.stores.sqlalchemy import SqlAlchemyRoleStore, create_all
+from fastapi_permission_management.stores.memory import InMemoryUserRoleStore
+from fastapi_permission_management.stores.sqlalchemy import (
+    SqlAlchemyRoleStore,
+    SqlAlchemyUserRoleStore,
+    create_all,
+)
 
 N = PermissionManagementPermissionNames
 ALL_MGMT = [N.ROLES, N.ROLES_CREATE, N.ROLES_UPDATE, N.ROLES_DELETE, N.GRANTS]
@@ -126,6 +132,17 @@ async def make_env() -> AsyncIterator[Callable[..., Any]]:
     async def factory(role_source: Any = "principal", cache: PermissionCache | None = None) -> Env:
         engine = create_async_engine("sqlite+aiosqlite:///:memory:")
         engines.append(engine)
+
+        # pysqlite does not BEGIN before a SAVEPOINT, which would commit early and defeat the
+        # rollback tests (SQLAlchemy's documented workaround).
+        @event.listens_for(engine.sync_engine, "connect")
+        def _no_autobegin(dbapi_conn: Any, _: Any) -> None:
+            dbapi_conn.isolation_level = None
+
+        @event.listens_for(engine.sync_engine, "begin")
+        def _begin(conn: Any) -> None:
+            conn.exec_driver_sql("BEGIN")
+
         await create_all(engine)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
         app, module = build_app(sessions, role_source, cache)
@@ -442,6 +459,125 @@ async def test_user_roles_with_store(make_env: Callable[..., Any]) -> None:
     assert (
         await c.put(f"{API}/users/bob/roles", json={"roles": []}, headers=as_("bob"))
     ).status_code == 403
+
+
+async def _editor_in_both_tenants(env: Env) -> tuple[str, str]:
+    """Host and tenant ``a`` each get an ``editor`` role granted Book.Books, held by bob."""
+    c = env.client
+    ids = []
+    for admin, member in (("admin", "bob"), ("admin_a", "bob-a")):
+        resp = await c.post(f"{API}/roles", json={"name": "editor"}, headers=as_(admin))
+        ids.append(resp.json()["id"])
+        await put_grant(env, admin, "editor", "Book.Books", True, provider="R")
+        put = await c.put(
+            f"{API}/users/{member}/roles", json={"roles": ["editor"]}, headers=as_(admin)
+        )
+        assert put.status_code == 200
+    assert (await c.get("/books", headers=as_("bob"))).status_code == 200
+    assert (await c.get("/books", headers=as_("bob_a"))).status_code == 200
+    return ids[0], ids[1]
+
+
+async def test_deleted_role_members_do_not_get_a_recreated_role(
+    make_env: Callable[..., Any],
+) -> None:
+    env: Env = await make_env(role_source="store")
+    c = env.client
+    host_id, _ = await _editor_in_both_tenants(env)
+    assert (await c.delete(f"{API}/roles/{host_id}", headers=as_("admin"))).status_code == 204
+    await c.post(f"{API}/roles", json={"name": "editor"}, headers=as_("admin"))
+    await put_grant(env, "admin", "editor", "Book.Books", True, provider="R")
+    assert (await c.get("/books", headers=as_("bob"))).status_code == 403
+    assert (await c.get(f"{API}/users/bob/roles", headers=as_("admin"))).json() == {"roles": []}
+    # tenant a's role with the same name is untouched
+    assert (await c.get("/books", headers=as_("bob_a"))).status_code == 200
+    assert (await c.get(f"{API}/users/bob-a/roles", headers=as_("admin_a"))).json() == {
+        "roles": ["editor"]
+    }
+
+
+async def test_renamed_role_members_keep_access(make_env: Callable[..., Any]) -> None:
+    env: Env = await make_env(role_source="store")
+    c = env.client
+    host_id, _ = await _editor_in_both_tenants(env)
+    resp = await c.put(f"{API}/roles/{host_id}", json={"name": "writer"}, headers=as_("admin"))
+    assert resp.status_code == 200
+    assert (await c.get(f"{API}/users/bob/roles", headers=as_("admin"))).json() == {
+        "roles": ["writer"]
+    }
+    assert (await c.get("/books", headers=as_("bob"))).status_code == 200
+    # a new role under the old name does not inherit the members
+    await c.post(f"{API}/roles", json={"name": "editor"}, headers=as_("admin"))
+    await put_grant(env, "admin", "editor", "Book.Books", True, provider="R")
+    assert (
+        "editor"
+        not in (await c.get(f"{API}/users/bob/roles", headers=as_("admin"))).json()["roles"]
+    )
+    # tenant a still has its own "editor" role and members
+    assert (await c.get(f"{API}/users/bob-a/roles", headers=as_("admin_a"))).json() == {
+        "roles": ["editor"]
+    }
+    assert (await c.get("/books", headers=as_("bob_a"))).status_code == 200
+
+
+async def test_failed_rename_rolls_back_everything(
+    make_env: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env: Env = await make_env(role_source="store")
+    c = env.client
+    host_id, _ = await _editor_in_both_tenants(env)
+
+    async def boom(*_: Any, **__: Any) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(SqlAlchemyUserRoleStore, "rename_role", boom)
+    with pytest.raises(RuntimeError):
+        await c.put(f"{API}/roles/{host_id}", json={"name": "writer"}, headers=as_("admin"))
+    monkeypatch.undo()
+    roles = (await c.get(f"{API}/roles", headers=as_("admin"))).json()
+    assert [r["name"] for r in roles if r["id"] == host_id] == ["editor"]
+    assert (await c.get(f"{API}/users/bob/roles", headers=as_("admin"))).json() == {
+        "roles": ["editor"]
+    }
+    assert (await c.get("/books", headers=as_("bob"))).status_code == 200
+
+
+async def test_failed_delete_rolls_back_everything(
+    make_env: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env: Env = await make_env(role_source="store")
+    c = env.client
+    host_id, _ = await _editor_in_both_tenants(env)
+
+    async def boom(*_: Any, **__: Any) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(SqlAlchemyUserRoleStore, "remove_role_from_all_users", boom)
+    with pytest.raises(RuntimeError):
+        await c.delete(f"{API}/roles/{host_id}", headers=as_("admin"))
+    monkeypatch.undo()
+    assert host_id in [r["id"] for r in (await c.get(f"{API}/roles", headers=as_("admin"))).json()]
+    assert (await c.get("/books", headers=as_("bob"))).status_code == 200
+
+
+async def test_put_permissions_rejects_unknown_provider(env: Env) -> None:
+    resp = await put_grant(env, "admin", "bob", "Book.Books", True, provider="X")
+    assert resp.status_code == 422
+    assert (await env.client.get("/books", headers=as_("bob"))).status_code == 403
+
+
+async def test_user_role_store_remove_and_rename() -> None:
+    store = InMemoryUserRoleStore()
+    await store.set_roles("u1", None, ["a", "b"])
+    await store.set_roles("u2", None, ["a"])
+    await store.set_roles("u3", "t", ["a"])
+    await store.rename_role("a", "c", None)
+    assert await store.get_roles("u1", None) == ["c", "b"]
+    assert await store.get_roles("u3", "t") == ["a"]
+    await store.remove_role_from_all_users("c", None)
+    assert await store.get_roles("u1", None) == ["b"]
+    assert await store.get_roles("u2", None) == []
+    assert await store.get_roles("u3", "t") == ["a"]
 
 
 # ------------------------------------------------------------------- OpenAPI
