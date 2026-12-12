@@ -1,0 +1,55 @@
+# Implementer agent.
+# Triggers: an issue gets the `agent:implement` label, or someone with write access writes
+# `@claude` in an issue/PR comment or review (e.g. "@claude address the review comments").
+name: Claude implementer
+
+on:
+  issues:
+    types: [labeled]
+  issue_comment:
+    types: [created]
+  pull_request_review_comment:
+    types: [created]
+  pull_request_review:
+    types: [submitted]
+
+concurrency:
+  group: claude-${{ github.event.issue.number || github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  claude:
+    if: |
+      (github.event_name == 'issues' && github.event.label.name == 'agent:implement') ||
+      (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude')) ||
+      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
+      (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      id-token: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --all-extras
+
+      - uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          label_trigger: agent:implement
+          track_progress: true
+          additional_permissions: |
+            actions: read
+          claude_args: |
+            --max-turns 80
+            --allowedTools "Edit,MultiEdit,Write,Read,Glob,Grep,LS,Bash(uv:*),Bash(git:*),Bash(gh pr create:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(gh issue view:*),Bash(gh issue comment:*)"
+            --disallowedTools "Bash(gh pr merge:*),Bash(git tag:*),Bash(git push origin main:*)"
+            --append-system-prompt "Follow CLAUDE.md and docs/ARCHITECTURE.md. Run ruff check, ruff format --check, mypy and pytest (via uv run) and make them pass before pushing. When working from an issue, open a PR with `gh pr create` whose body includes 'Closes #<issue number>', a summary and how it was tested. Never merge, never tag, never push to main, never edit .github/workflows."

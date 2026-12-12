@@ -1,0 +1,80 @@
+# CI fixer agent: when CI fails on an agent branch (claude/*), push a fix to that branch.
+# Capped at 3 fix commits per branch so it can't loop forever; after that a human takes over.
+name: Claude CI fixer
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+
+jobs:
+  fix:
+    if: |
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      startsWith(github.event.workflow_run.head_branch, 'claude/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: read
+      issues: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.workflow_run.head_branch }}
+          fetch-depth: 0
+
+      - name: Check fix-attempt budget
+        id: budget
+        run: |
+          attempts=$(git log origin/main..HEAD --format=%s | grep -c '^fix(ci):' || true)
+          echo "attempts=$attempts" >> "$GITHUB_OUTPUT"
+          echo "Previous CI fix attempts on this branch: $attempts"
+
+      - name: Collect failed job logs
+        if: steps.budget.outputs.attempts < 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run view ${{ github.event.workflow_run.id }} --log-failed | tail -n 400 > /tmp/ci-failure.log || true
+          wc -l /tmp/ci-failure.log
+
+      - uses: astral-sh/setup-uv@v6
+        if: steps.budget.outputs.attempts < 3
+      - if: steps.budget.outputs.attempts < 3
+        run: uv sync --all-extras
+
+      - uses: anthropics/claude-code-action@v1
+        if: steps.budget.outputs.attempts < 3
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          prompt: |
+            CI failed on branch `${{ github.event.workflow_run.head_branch }}`
+            (run: ${{ github.event.workflow_run.html_url }}).
+            The failed job logs are in /tmp/ci-failure.log.
+
+            Read CLAUDE.md. Find the root cause and fix it properly; do not weaken, skip or delete tests
+            or loosen lint/mypy config to make CI pass. Reproduce locally with
+            `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy`, `uv run pytest`.
+            Commit with a message starting with `fix(ci):` and push to the same branch
+            (`git push origin HEAD:${{ github.event.workflow_run.head_branch }}`).
+            Then comment on the PR (`gh pr comment ${{ github.event.workflow_run.head_branch }}`)
+            explaining the cause and fix in 2-3 sentences.
+            This is attempt ${{ steps.budget.outputs.attempts }} of 3 (0-based).
+          claude_args: |
+            --max-turns 50
+            --allowedTools "Edit,MultiEdit,Write,Read,Glob,Grep,LS,Bash(uv:*),Bash(git:*),Bash(cat:*),Bash(gh pr comment:*),Bash(gh pr view:*)"
+            --disallowedTools "Bash(gh pr merge:*),Bash(git tag:*),Bash(git push origin main:*)"
+
+      - name: Hand over to a human
+        if: steps.budget.outputs.attempts >= 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh pr comment "${{ github.event.workflow_run.head_branch }}" --repo "${{ github.repository }}" \
+            --body "CI is still failing after 3 automatic fix attempts. Labeling \`needs-human\`; the CI fixer will stop here."
+          gh pr edit "${{ github.event.workflow_run.head_branch }}" --repo "${{ github.repository }}" --add-label needs-human

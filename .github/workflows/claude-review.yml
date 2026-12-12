@@ -1,0 +1,54 @@
+# Reviewer agent: reviews every non-draft PR and updates on each push.
+name: Claude reviewer
+
+on:
+  pull_request:
+    types: [opened, synchronize, ready_for_review, reopened]
+
+concurrency:
+  group: claude-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+
+      - uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          use_sticky_comment: true
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ github.event.pull_request.number }}
+
+            You are the code reviewer for this package. Read CLAUDE.md and docs/ARCHITECTURE.md first,
+            then review the PR diff (`gh pr diff`) and the linked issue.
+
+            Focus on, in order:
+            1. Authorization correctness: any way a permission check can be bypassed, a Prohibited
+               result ignored, a parent permission skipped, cache not invalidated after a grant change,
+               or data leaking across tenants (tenant_id handling, host vs tenant side).
+            2. Correctness against ARCHITECTURE.md and the issue's acceptance criteria.
+            3. Tests: are new behaviours and edge cases covered? Name the missing cases.
+            4. Public API ergonomics and typing (mypy --strict, async correctness).
+
+            Only report real problems; skip style nits that ruff would catch. Put line-specific
+            findings as inline comments (mcp__github_inline_comment__create_inline_comment) and a
+            short summary with a verdict line, "Verdict: ready for human merge" or
+            "Verdict: changes needed", as a PR comment via `gh pr comment`.
+            Do not push code, approve, or merge.
+          claude_args: |
+            --max-turns 30
+            --allowedTools "Read,Glob,Grep,LS,mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*),Bash(gh issue view:*)"

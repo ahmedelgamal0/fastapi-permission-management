@@ -1,0 +1,64 @@
+[build-system]
+requires = ["hatchling", "hatch-vcs"]
+build-backend = "hatchling.build"
+
+[project]
+name = "fastapi-permission-management"
+dynamic = ["version"]
+description = "ABP-style roles and permissions (permission definitions, grants, value providers, management API) for FastAPI."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+authors = [{ name = "Ahmed Elgamal" }]
+keywords = ["fastapi", "permissions", "rbac", "authorization", "roles", "abp"]
+classifiers = [
+    "Framework :: FastAPI",
+    "Programming Language :: Python :: 3",
+    "Typing :: Typed",
+]
+dependencies = [
+    "fastapi>=0.110",
+    "pydantic>=2.5",
+    "sqlalchemy[asyncio]>=2.0",
+]
+
+[project.optional-dependencies]
+redis = ["redis>=5"]
+
+[dependency-groups]
+dev = [
+    "aiosqlite>=0.20",
+    "httpx>=0.27",
+    "mypy>=1.10",
+    "pytest>=8",
+    "pytest-asyncio>=0.23",
+    "pytest-cov>=5",
+    "ruff>=0.6",
+    "uvicorn>=0.30",
+]
+
+[tool.hatch.version]
+source = "vcs"
+
+[tool.hatch.version.raw-options]
+local_scheme = "no-local-version"   # PyPI/TestPyPI reject local versions (+gHASH)
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/fastapi_permission_management"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "ASYNC", "SIM", "RUF"]
+
+[tool.mypy]
+strict = true
+python_version = "3.10"
+files = ["src"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+addopts = "--cov=fastapi_permission_management --cov-report=term-missing"
