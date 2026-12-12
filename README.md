@@ -17,3 +17,23 @@ uv run ruff check . && uv run mypy && uv run pytest
 
 ## How this repo is built
 Work flows through an agent pipeline on GitHub Actions; see [docs/PIPELINE.md](docs/PIPELINE.md).
+
+## SQLAlchemy storage
+Tables `perm_roles`, `perm_user_roles` and `perm_grants` live in their own `MetaData`. The stores take an `AsyncSession`, only `flush`, and leave commit to you.
+
+```python
+from fastapi_permission_management.stores.sqlalchemy import create_all, merge_metadata
+
+await create_all(engine)  # quick start / tests
+```
+
+With Alembic, merge the tables into your metadata before autogenerate runs (`migrations/env.py`):
+
+```python
+from fastapi_permission_management.stores.sqlalchemy import merge_metadata
+
+merge_metadata(Base.metadata)
+target_metadata = Base.metadata
+```
+
+`tenant_id` is NULL for the host. NULLs are not equal in unique indexes, so each uniqueness rule has a partial unique index (`WHERE tenant_id IS NULL`) next to the regular constraint. This works on SQLite and PostgreSQL. MySQL/MariaDB have no partial indexes, so there the database does not enforce host-row uniqueness (the stores still check first).
