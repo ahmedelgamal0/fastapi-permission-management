@@ -56,6 +56,8 @@ jobs:
           # PRs here are opened by our own implementer agent (claude[bot]); private repo with
           # trusted writers only, so let agents run the test suite on those branches.
           restrict_untrusted_prs: "false"
+          # No AI attribution in commits or PR bodies.
+          settings: '{"attribution": {"commit": "", "pr": ""}, "includeCoAuthoredBy": false}'
           prompt: |
             CI failed on branch `${{ github.event.workflow_run.head_branch }}`
             (run: ${{ github.event.workflow_run.html_url }}).
