@@ -40,6 +40,7 @@ from fastapi_permission_management.manager import (
     PermissionManager,
 )
 from fastapi_permission_management.principal import CurrentPrincipal
+from fastapi_permission_management.seed import PermissionDataSeeder, SeedResult
 from fastapi_permission_management.setup import PermissionsModule, setup_permissions
 from fastapi_permission_management.stores import (
     InMemoryPermissionGrantStore,
@@ -76,6 +77,7 @@ __all__ = [
     "MultiTenancySide",
     "PermissionCache",
     "PermissionChecker",
+    "PermissionDataSeeder",
     "PermissionDefinition",
     "PermissionDefinitionContext",
     "PermissionDefinitionManager",
@@ -98,6 +100,7 @@ __all__ = [
     "RolePermissionValueProvider",
     "RoleStore",
     "RoutePermissionError",
+    "SeedResult",
     "UserPermissionValueProvider",
     "UserRoleStore",
     "__version__",

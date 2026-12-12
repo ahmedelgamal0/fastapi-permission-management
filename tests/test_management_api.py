@@ -44,6 +44,9 @@ class Defs(PermissionDefinitionProvider):
         books.add_child("Book.Books.Create")
         g.add_permission("Book.Other")
         g.add_permission("Book.HostOnly", multi_tenancy_side=MultiTenancySide.HOST)
+        g.add_permission("Book.Off", is_enabled=False).add_child("Book.Off.Child")
+        host_tree = g.add_permission("Book.HostTree", multi_tenancy_side=MultiTenancySide.HOST)
+        host_tree.add_child("Book.HostTree.Child").add_child("Book.HostTree.Child.Leaf")
 
 
 # user header -> (user id, tenant id)
@@ -222,6 +225,27 @@ async def test_permission_list_shape_and_tenant_side_filter(env: Env) -> None:
         (await env.client.get(f"{API}/permissions", params=params, headers=as_("admin_a"))).json()
     )
     assert "Book.HostOnly" not in tenant and "Book.Books" in tenant
+
+
+async def test_get_permissions_rejects_unknown_provider(env: Env) -> None:
+    params = {"provider_name": "X", "provider_key": "bob"}
+    resp = await env.client.get(f"{API}/permissions", params=params, headers=as_("admin"))
+    assert resp.status_code == 422
+
+
+async def test_permission_tree_skips_subtree_of_hidden_parent(env: Env) -> None:
+    params = {"provider_name": "U", "provider_key": "bob"}
+
+    async def listed(user: str) -> set[str]:
+        resp = await env.client.get(f"{API}/permissions", params=params, headers=as_(user))
+        return {p["name"] for g in resp.json()["groups"] for p in g["permissions"]}
+
+    host = await listed("admin")
+    assert "Book.Off" not in host and "Book.Off.Child" not in host  # disabled parent
+    assert {"Book.HostTree", "Book.HostTree.Child", "Book.HostTree.Child.Leaf"} <= host
+    tenant = await listed("admin_a")
+    assert not {n for n in tenant if n.startswith("Book.HostTree")}  # side-mismatched parent
+    assert "Book.Off.Child" not in tenant and "Book.Books.Create" in tenant
 
 
 async def test_put_is_atomic_and_validates(env: Env) -> None:
