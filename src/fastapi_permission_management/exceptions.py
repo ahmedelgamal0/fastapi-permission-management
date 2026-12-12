@@ -15,6 +15,16 @@ class PermissionNotDefinedError(PermissionManagementError):
         self.name = name
 
 
+class PermissionSideMismatchError(PermissionManagementError):
+    """A permission was granted in a tenant context its multi-tenancy side does not allow."""
+
+    def __init__(self, name: str, tenant_id: str | None) -> None:
+        context = "the host" if tenant_id is None else f"tenant {tenant_id!r}"
+        super().__init__(f"Permission {name!r} cannot be granted in {context}.")
+        self.name = name
+        self.tenant_id = tenant_id
+
+
 class DuplicatePermissionError(PermissionManagementError):
     """The same permission (or group) name was defined more than once."""
 

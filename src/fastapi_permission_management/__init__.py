@@ -20,6 +20,12 @@ from fastapi_permission_management.exceptions import (
     DuplicatePermissionError,
     PermissionManagementError,
     PermissionNotDefinedError,
+    PermissionSideMismatchError,
+)
+from fastapi_permission_management.manager import (
+    GrantedProvider,
+    PermissionGrantInfo,
+    PermissionManager,
 )
 from fastapi_permission_management.principal import CurrentPrincipal
 from fastapi_permission_management.stores import (
@@ -49,6 +55,7 @@ __all__ = [
     "ClientPermissionValueProvider",
     "CurrentPrincipal",
     "DuplicatePermissionError",
+    "GrantedProvider",
     "InMemoryPermissionCache",
     "InMemoryPermissionGrantStore",
     "InMemoryRoleStore",
@@ -61,11 +68,14 @@ __all__ = [
     "PermissionDefinitionManager",
     "PermissionDefinitionProvider",
     "PermissionGrant",
+    "PermissionGrantInfo",
     "PermissionGrantResult",
     "PermissionGrantStore",
     "PermissionGroup",
     "PermissionManagementError",
+    "PermissionManager",
     "PermissionNotDefinedError",
+    "PermissionSideMismatchError",
     "PermissionValueProvider",
     "RedisPermissionCache",
     "Role",
