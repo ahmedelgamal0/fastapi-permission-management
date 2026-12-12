@@ -1,0 +1,25 @@
+"""Storage abstractions and the in-memory backend."""
+
+from fastapi_permission_management.stores.base import (
+    PermissionGrant,
+    PermissionGrantStore,
+    Role,
+    RoleStore,
+    UserRoleStore,
+)
+from fastapi_permission_management.stores.memory import (
+    InMemoryPermissionGrantStore,
+    InMemoryRoleStore,
+    InMemoryUserRoleStore,
+)
+
+__all__ = [
+    "InMemoryPermissionGrantStore",
+    "InMemoryRoleStore",
+    "InMemoryUserRoleStore",
+    "PermissionGrant",
+    "PermissionGrantStore",
+    "Role",
+    "RoleStore",
+    "UserRoleStore",
+]
