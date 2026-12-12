@@ -52,6 +52,10 @@ jobs:
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          allowed_bots: "claude[bot]"
+          # PRs here are opened by our own implementer agent (claude[bot]); private repo with
+          # trusted writers only, so let agents run the test suite on those branches.
+          restrict_untrusted_prs: "false"
           prompt: |
             CI failed on branch `${{ github.event.workflow_run.head_branch }}`
             (run: ${{ github.event.workflow_run.html_url }}).
