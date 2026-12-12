@@ -2,6 +2,11 @@
 
 from importlib.metadata import PackageNotFoundError, version
 
+from fastapi_permission_management.api import (
+    PermissionManagementPermissionNames,
+    PermissionManagementPermissions,
+    get_permissions_router,
+)
 from fastapi_permission_management.cache import (
     InMemoryPermissionCache,
     PermissionCache,
@@ -81,6 +86,8 @@ __all__ = [
     "PermissionGrantStore",
     "PermissionGroup",
     "PermissionManagementError",
+    "PermissionManagementPermissionNames",
+    "PermissionManagementPermissions",
     "PermissionManager",
     "PermissionNotDefinedError",
     "PermissionSideMismatchError",
@@ -95,6 +102,7 @@ __all__ = [
     "UserRoleStore",
     "__version__",
     "get_permission_checker",
+    "get_permissions_router",
     "permission_required",
     "require_any_permission",
     "require_permission",

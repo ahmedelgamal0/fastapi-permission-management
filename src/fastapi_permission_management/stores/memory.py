@@ -114,3 +114,16 @@ class InMemoryUserRoleStore:
             self._roles[(user_id, tenant_id)] = unique
         else:
             self._roles.pop((user_id, tenant_id), None)
+
+    async def remove_role_from_all_users(self, role_name: str, tenant_id: str | None) -> None:
+        for key in [k for k in self._roles if k[1] == tenant_id]:
+            remaining = [r for r in self._roles[key] if r != role_name]
+            if remaining:
+                self._roles[key] = remaining
+            else:
+                del self._roles[key]
+
+    async def rename_role(self, old_name: str, new_name: str, tenant_id: str | None) -> None:
+        for key in [k for k in self._roles if k[1] == tenant_id]:
+            renamed = [new_name if r == old_name else r for r in self._roles[key]]
+            self._roles[key] = list(dict.fromkeys(renamed))
