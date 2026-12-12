@@ -28,6 +28,6 @@ All four must pass before you push. CI runs the same commands on Python 3.10–3
 3. **Reviewer** comments on every PR: correctness against ARCHITECTURE.md, missing tests, security (authorization bypasses, tenant leaks) and API ergonomics.
 4. Address review comments when asked with `@claude` on the PR.
 5. **Only humans merge PRs and push release tags.** Agents must never merge, push to `main`, create tags, or edit `.github/workflows/`.
-6. A merge to `main` publishes a dev build to TestPyPI. A `vX.Y.Z` tag publishes to PyPI and creates a GitHub Release.
+6. Merging to `main` publishes nothing. Pushing a `vX.Y.Z` tag publishes to PyPI and creates a GitHub Release.
 
 Commit messages: imperative mood, with a conventional prefix (`feat:`, `fix:`, `test:`, `docs:`, `chore:`). Do not add AI attribution trailers.
