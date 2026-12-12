@@ -4,8 +4,11 @@ Roles come from the token's ``roles`` claim (``role_source="principal"``); the p
 stores which permissions each role holds. The app keeps its own ``get_current_user`` and
 ``get_db``, and permissions are wired in with one ``setup_permissions`` call.
 
-The HS256 helpers below use only the standard library so the example has no extra
-dependency; a real app would use its existing JWT library instead.
+.. warning::
+   DEMO ONLY. The hand-rolled HS256 helpers below exist only so the example runs without an
+   extra dependency. Do NOT copy them into a real app: use your existing authentication, or a
+   maintained library such as PyJWT. ``JWT_SECRET`` must be set in the environment; the app
+   refuses to start without it.
 """
 
 from __future__ import annotations
@@ -15,6 +18,7 @@ import hashlib
 import hmac
 import json
 import os
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -32,7 +36,13 @@ from fastapi_permission_management import (
 )
 from fastapi_permission_management.stores.sqlalchemy import create_all
 
-SECRET = os.environ.get("JWT_SECRET", "change-me")
+
+def get_secret() -> str:
+    """Read ``JWT_SECRET`` from the environment; there is deliberately no default."""
+    secret = os.environ.get("JWT_SECRET")
+    if not secret:
+        raise RuntimeError("JWT_SECRET environment variable must be set.")
+    return secret
 
 
 # --- the app's existing auth (stand-in for PyJWT / your auth library) ---------------------
@@ -40,21 +50,31 @@ def _b64(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
 
-def create_token(claims: dict[str, Any], secret: str = SECRET) -> str:
+def create_token(claims: dict[str, Any], secret: str | None = None) -> str:
+    secret = secret or get_secret()
     head = _b64(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
     body = _b64(json.dumps(claims).encode())
     sig = hmac.new(secret.encode(), f"{head}.{body}".encode(), hashlib.sha256).digest()
     return f"{head}.{body}.{_b64(sig)}"
 
 
-def decode_token(token: str, secret: str = SECRET) -> dict[str, Any]:
+def decode_token(token: str, secret: str | None = None) -> dict[str, Any]:
+    secret = secret or get_secret()
     try:
         head, body, sig = token.split(".")
+        header = json.loads(base64.urlsafe_b64decode(head + "=" * (-len(head) % 4)))
+        if not isinstance(header, dict) or header.get("alg") != "HS256":
+            raise ValueError("unsupported alg")
         expected = hmac.new(secret.encode(), f"{head}.{body}".encode(), hashlib.sha256).digest()
         if not hmac.compare_digest(_b64(expected), sig):
             raise ValueError("bad signature")
         claims: dict[str, Any] = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
-    except ValueError as exc:
+        exp = claims.get("exp")
+        if isinstance(exp, bool) or not isinstance(exp, (int, float)):
+            raise ValueError("missing exp")
+        if exp <= time.time():
+            raise ValueError("expired")
+    except (ValueError, AttributeError) as exc:
         raise HTTPException(401, "Invalid token.") from exc
     return claims
 
@@ -94,6 +114,7 @@ async def current_principal(
 
 
 def create_app(database_url: str | None = None) -> FastAPI:
+    get_secret()  # fail at startup, not on the first request
     url = database_url or os.environ.get("DATABASE_URL", "sqlite+aiosqlite:///./jwt_app.db")
     engine = create_async_engine(url)
     sessions = async_sessionmaker(engine, expire_on_commit=False)

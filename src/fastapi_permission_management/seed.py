@@ -31,7 +31,8 @@ class PermissionDataSeeder:
     Only permissions whose multi-tenancy side matches the seeded context are granted: host
     seeding (``tenant_id=None``) skips tenant-only permissions and tenant seeding skips
     host-only ones. Seeding is idempotent, so run it on every startup or after adding
-    permissions. Like the stores it only flushes; the caller commits.
+    permissions. Existing admin grant rows, including Prohibited ones, are never overridden.
+    Like the stores it only flushes; the caller commits.
     """
 
     def __init__(

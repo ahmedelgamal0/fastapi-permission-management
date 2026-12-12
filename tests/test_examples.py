@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import importlib.util
+import json
 import sys
+import time
 from collections.abc import AsyncIterator
 from pathlib import Path
 from types import ModuleType
@@ -96,6 +100,11 @@ def test_basic_app_starts(tmp_path: Path) -> None:
         assert client.get("/docs").status_code == 200
 
 
+@pytest.fixture(autouse=True)
+def jwt_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("JWT_SECRET", "test-secret")
+
+
 def test_default_app_object_importable() -> None:
     assert isinstance(load_example("basic_app").app, FastAPI)
     assert isinstance(load_example("existing_app_jwt").app, FastAPI)
@@ -106,7 +115,8 @@ def test_jwt_app_starts_and_checks_role_claims(tmp_path: Path) -> None:
     app = module.create_app(f"sqlite+aiosqlite:///{tmp_path}/j.db")
 
     def bearer(roles: list[str]) -> dict[str, str]:
-        return {"authorization": "Bearer " + module.create_token({"sub": "u1", "roles": roles})}
+        claims = {"sub": "u1", "roles": roles, "exp": time.time() + 60}
+        return {"authorization": "Bearer " + module.create_token(claims)}
 
     with TestClient(app) as client:
         assert client.get("/reports").status_code == 401
@@ -115,6 +125,35 @@ def test_jwt_app_starts_and_checks_role_claims(tmp_path: Path) -> None:
         assert client.get("/reports/export", headers=bearer(["admin"])).status_code == 200
         bad = {"authorization": "Bearer abc.def.ghi"}
         assert client.get("/reports", headers=bad).status_code == 401
+
+
+def test_jwt_app_rejects_expired_missing_exp_and_wrong_alg(tmp_path: Path) -> None:
+    module = load_example("existing_app_jwt")
+    app = module.create_app(f"sqlite+aiosqlite:///{tmp_path}/e.db")
+
+    def call(token: str) -> int:
+        return client.get("/reports", headers={"authorization": f"Bearer {token}"}).status_code
+
+    base = {"sub": "u1", "roles": ["admin"]}
+    with TestClient(app) as client:
+        assert call(module.create_token({**base, "exp": time.time() + 60})) == 200
+        assert call(module.create_token({**base, "exp": time.time() - 1})) == 401
+        assert call(module.create_token(base)) == 401  # no exp
+        # correctly signed, but alg is not HS256
+        head = module._b64(json.dumps({"alg": "none", "typ": "JWT"}).encode())
+        body = module._b64(json.dumps({**base, "exp": time.time() + 60}).encode())
+        sig = hmac.new(b"test-secret", f"{head}.{body}".encode(), hashlib.sha256).digest()
+        assert call(f"{head}.{body}.{module._b64(sig)}") == 401
+
+
+def test_jwt_app_requires_secret(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    module = load_example("existing_app_jwt")
+    monkeypatch.delenv("JWT_SECRET")
+    with pytest.raises(RuntimeError, match="JWT_SECRET"):
+        module.create_app(f"sqlite+aiosqlite:///{tmp_path}/n.db")
+    monkeypatch.setenv("JWT_SECRET", "")
+    with pytest.raises(RuntimeError, match="JWT_SECRET"):
+        module.create_app(f"sqlite+aiosqlite:///{tmp_path}/n.db")
 
 
 def readme_quickstart() -> str:
