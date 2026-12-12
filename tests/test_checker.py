@@ -230,17 +230,42 @@ class FakeRedis:
         self.hashes: dict[str, dict[str, bytes]] = {}
         self.ttls: dict[str, int] = {}
 
+    def pipeline(self, transaction: bool = True) -> FakePipeline:
+        return FakePipeline(self)
+
     async def hmget(self, key: str, fields: list[str]) -> list[bytes | None]:
         return [self.hashes.get(key, {}).get(f) for f in fields]
 
-    async def hset(self, key: str, mapping: dict[str, str]) -> None:
+    def hset(self, key: str, mapping: dict[str, str]) -> None:
         self.hashes.setdefault(key, {}).update({k: v.encode() for k, v in mapping.items()})
 
-    async def expire(self, key: str, ttl: int) -> None:
+    def expire(self, key: str, ttl: int) -> None:
         self.ttls[key] = ttl
 
     async def delete(self, key: str) -> None:
         self.hashes.pop(key, None)
+
+
+class FakePipeline:
+    def __init__(self, client: FakeRedis) -> None:
+        self._client = client
+        self._ops: list[Any] = []
+
+    async def __aenter__(self) -> FakePipeline:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+    def hset(self, key: str, mapping: dict[str, str]) -> None:
+        self._ops.append(lambda: self._client.hset(key, mapping))
+
+    def expire(self, key: str, ttl: int) -> None:
+        self._ops.append(lambda: self._client.expire(key, ttl))
+
+    async def execute(self) -> None:
+        for op in self._ops:
+            op()
 
 
 async def test_redis_cache() -> None:

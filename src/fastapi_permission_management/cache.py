@@ -81,7 +81,11 @@ class InMemoryPermissionCache(PermissionCache):
 class RedisPermissionCache(PermissionCache):
     """Redis-backed cache (``pip install fastapi-permission-management[redis]``).
 
-    One hash per (provider_name, provider_key, tenant_id); the TTL is set on the hash.
+    One hash per (provider_name, provider_key, tenant_id); the TTL is set on the hash,
+    not on individual entries. Every ``set_many`` refreshes the hash's TTL, so a later
+    write extends the lifetime of entries cached earlier in the same hash. Entries can
+    therefore outlive ``ttl`` until the hash goes idle or is invalidated (every
+    ``PermissionManager`` write invalidates it).
     """
 
     def __init__(self, client: Any, ttl: int = 300, *, prefix: str = "perm") -> None:
@@ -130,8 +134,10 @@ class RedisPermissionCache(PermissionCache):
         if not values:
             return
         key = self._key(provider_name, provider_key, tenant_id)
-        await self._client.hset(key, mapping={n: "1" if g else "0" for n, g in values.items()})
-        await self._client.expire(key, self._ttl)
+        async with self._client.pipeline(transaction=True) as pipe:
+            pipe.hset(key, mapping={n: "1" if g else "0" for n, g in values.items()})
+            pipe.expire(key, self._ttl)
+            await pipe.execute()
 
     async def invalidate(
         self, provider_name: str, provider_key: str, tenant_id: str | None
