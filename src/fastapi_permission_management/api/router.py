@@ -115,6 +115,9 @@ def get_permissions_router(role_source: RoleSource = "principal") -> APIRouter:
         session: Any = Depends(_session_placeholder),
     ) -> PermissionListResultDto:
         module = _module(request)
+        allowed = [p.name for p in module.create_providers(session)]
+        if provider_name not in allowed:
+            raise HTTPException(422, f"Unknown provider '{provider_name}'. Allowed: {allowed}.")
         tenant_id = principal.tenant_id
         infos = {
             i.name: i
@@ -122,16 +125,15 @@ def get_permissions_router(role_source: RoleSource = "principal") -> APIRouter:
                 provider_name, provider_key, tenant_id
             )
         }
-        allowed = [p.name for p in module.create_providers(session)]
         groups: list[PermissionGroupDto] = []
         for group in module.definitions.get_groups():
             dto = PermissionGroupDto(name=group.name, display_name=group.display_name)
             stack = list(reversed(group.permissions))
             while stack:  # depth first: parents before their children
                 d = stack.pop()
-                stack.extend(reversed(d.children))
                 if not d.is_enabled or not _side_matches(d, tenant_id):
-                    continue
+                    continue  # skip the whole subtree: children are not grantable under it
+                stack.extend(reversed(d.children))
                 info = infos[d.name]
                 dto.permissions.append(
                     PermissionGrantInfoDto(

@@ -26,6 +26,7 @@ from fastapi_permission_management.dependencies import (
 )
 from fastapi_permission_management.exceptions import RoutePermissionError
 from fastapi_permission_management.manager import PermissionManager
+from fastapi_permission_management.seed import PermissionDataSeeder
 from fastapi_permission_management.stores.sqlalchemy import (
     SqlAlchemyPermissionGrantStore,
     SqlAlchemyRoleStore,
@@ -97,6 +98,22 @@ class PermissionsModule:
     def create_manager(self, session: AsyncSession) -> PermissionManager:
         return PermissionManager(
             self.definitions, SqlAlchemyPermissionGrantStore(session), self.cache
+        )
+
+    def create_seeder(
+        self,
+        session: AsyncSession,
+        *,
+        admin_role: str = "admin",
+        static_roles: Sequence[str] = (),
+    ) -> PermissionDataSeeder:
+        return PermissionDataSeeder(
+            self.definitions,
+            SqlAlchemyRoleStore(session),
+            SqlAlchemyPermissionGrantStore(session),
+            self.cache,
+            admin_role=admin_role,
+            static_roles=static_roles,
         )
 
     def create_role_store(self, session: AsyncSession) -> SqlAlchemyRoleStore:
