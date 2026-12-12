@@ -24,6 +24,22 @@ jobs:
         with:
           fetch-depth: 1
 
+      # The agent's own token can't always read issues, so hand it the linked issue(s) as a file.
+      - name: Collect linked issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          mkdir -p .review-context
+          out=".review-context/linked-issues.md"
+          : > "$out"
+          for n in $(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json closingIssuesReferences --jq '.closingIssuesReferences[].number'); do
+            gh issue view "$n" --repo "$GITHUB_REPOSITORY" --json number,title,body \
+              --jq '"# Issue #\(.number): \(.title)\n\n\(.body)\n"' >> "$out"
+          done
+          [ -s "$out" ] || echo "(This PR does not close any issue.)" > "$out"
+          echo "LINKED_ISSUES_FILE=$out" >> "$GITHUB_ENV"
+
       - uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -35,7 +51,9 @@ jobs:
             PR NUMBER: ${{ github.event.pull_request.number }}
 
             You are the code reviewer for this package. Read CLAUDE.md and docs/ARCHITECTURE.md first,
-            then review the PR diff (`gh pr diff`) and the linked issue.
+            then the linked issue(s) with their acceptance criteria in ${{ env.LINKED_ISSUES_FILE }},
+            then review the PR diff (`gh pr diff`). CI (lint, mypy, tests) runs separately; don't
+            try to check its status.
 
             Focus on, in order:
             1. Authorization correctness: any way a permission check can be bypassed, a Prohibited
@@ -49,6 +67,8 @@ jobs:
             findings as inline comments (mcp__github_inline_comment__create_inline_comment) and a
             short summary with a verdict line, "Verdict: ready for human merge" or
             "Verdict: changes needed", as a PR comment via `gh pr comment`.
+            Use "Verdict: changes needed" only for real defects or unmet acceptance criteria; list
+            optional suggestions as non-blocking and still give "ready for human merge" if nothing else.
             Do not push code, approve, or merge.
           claude_args: |
             --max-turns 30

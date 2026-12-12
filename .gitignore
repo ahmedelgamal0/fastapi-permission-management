@@ -12,3 +12,4 @@ coverage.xml
 *.db
 .env
 .claude/settings.local.json
+.review-context/
