@@ -31,3 +31,13 @@ class DuplicatePermissionError(PermissionManagementError):
     def __init__(self, name: str, kind: str = "Permission") -> None:
         super().__init__(f"{kind} {name!r} is defined more than once.")
         self.name = name
+
+
+class RoutePermissionError(PermissionManagementError):
+    """Routes reference permissions that are not defined (raised by the startup scan)."""
+
+    def __init__(self, problems: list[tuple[str, str]]) -> None:
+        """``problems`` is a list of ``(route description, undefined permission name)``."""
+        lines = [f"  - {route} requires undefined permission {name!r}" for route, name in problems]
+        super().__init__("Routes reference undefined permissions:\n" + "\n".join(lines))
+        self.problems = problems

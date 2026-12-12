@@ -8,6 +8,7 @@ from fastapi_permission_management.cache import (
     RedisPermissionCache,
 )
 from fastapi_permission_management.checker import PermissionChecker
+from fastapi_permission_management.decorators import permission_required
 from fastapi_permission_management.definition_manager import PermissionDefinitionManager
 from fastapi_permission_management.definitions import (
     MultiTenancySide,
@@ -16,11 +17,17 @@ from fastapi_permission_management.definitions import (
     PermissionDefinitionProvider,
     PermissionGroup,
 )
+from fastapi_permission_management.dependencies import (
+    get_permission_checker,
+    require_any_permission,
+    require_permission,
+)
 from fastapi_permission_management.exceptions import (
     DuplicatePermissionError,
     PermissionManagementError,
     PermissionNotDefinedError,
     PermissionSideMismatchError,
+    RoutePermissionError,
 )
 from fastapi_permission_management.manager import (
     GrantedProvider,
@@ -28,6 +35,7 @@ from fastapi_permission_management.manager import (
     PermissionManager,
 )
 from fastapi_permission_management.principal import CurrentPrincipal
+from fastapi_permission_management.setup import PermissionsModule, setup_permissions
 from fastapi_permission_management.stores import (
     InMemoryPermissionGrantStore,
     InMemoryRoleStore,
@@ -77,11 +85,18 @@ __all__ = [
     "PermissionNotDefinedError",
     "PermissionSideMismatchError",
     "PermissionValueProvider",
+    "PermissionsModule",
     "RedisPermissionCache",
     "Role",
     "RolePermissionValueProvider",
     "RoleStore",
+    "RoutePermissionError",
     "UserPermissionValueProvider",
     "UserRoleStore",
     "__version__",
+    "get_permission_checker",
+    "permission_required",
+    "require_any_permission",
+    "require_permission",
+    "setup_permissions",
 ]
