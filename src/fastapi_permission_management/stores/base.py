@@ -63,12 +63,22 @@ class PermissionGrantStore(Protocol):
         """Delete a grant; returns True if it existed."""
         ...
 
+    async def delete_all_for_provider(
+        self, provider_name: str, provider_key: str, tenant_id: str | None
+    ) -> int:
+        """Delete every grant of one provider key in one tenant; returns how many."""
+        ...
+
 
 @runtime_checkable
 class RoleStore(Protocol):
     async def get(self, role_id: str) -> Role | None: ...
 
     async def get_by_name(self, name: str, tenant_id: str | None) -> Role | None: ...
+
+    async def list_default(self, tenant_id: str | None) -> list[Role]:
+        """Roles flagged ``is_default`` in this tenant, ordered by name."""
+        ...
 
     async def list(self, tenant_id: str | None) -> list[Role]: ...
 
@@ -93,6 +103,10 @@ class UserRoleStore(Protocol):
 
     async def set_roles(self, user_id: str, tenant_id: str | None, roles: Collection[str]) -> None:
         """Replace the user's roles with ``roles``."""
+        ...
+
+    async def delete_all_for_user(self, user_id: str, tenant_id: str | None) -> None:
+        """Remove every role assignment of one user in this tenant."""
         ...
 
     async def remove_role_from_all_users(self, role_name: str, tenant_id: str | None) -> None:

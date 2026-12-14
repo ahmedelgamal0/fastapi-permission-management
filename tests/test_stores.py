@@ -177,6 +177,48 @@ async def test_user_roles_can_be_reassigned_same_role(backend: Backend) -> None:
     assert await backend.user_roles.get_roles("u1", None) == ["admin", "dev"]
 
 
+async def test_list_default_roles_per_tenant(backend: Backend) -> None:
+    roles = backend.roles
+    await roles.add(Role(name="member", is_default=True))
+    await roles.add(Role(name="zeta", is_default=True))
+    await roles.add(Role(name="admin"))
+    await roles.add(Role(name="member", tenant_id="t1", is_default=True))
+    await roles.add(Role(name="plain", tenant_id="t2"))
+    assert [r.name for r in await roles.list_default(None)] == ["member", "zeta"]
+    assert [r.name for r in await roles.list_default("t1")] == ["member"]
+    assert await roles.list_default("t2") == []
+
+
+async def test_user_roles_delete_all_for_user_is_tenant_scoped(backend: Backend) -> None:
+    store = backend.user_roles
+    await store.set_roles("u1", None, ["a"])
+    await store.set_roles("u1", "t1", ["b"])
+    await store.set_roles("u2", None, ["c"])
+    await store.delete_all_for_user("u1", None)
+    await store.delete_all_for_user("nobody", None)  # no-op
+    assert await store.get_roles("u1", None) == []
+    assert await store.get_roles("u1", "t1") == ["b"]
+    assert await store.get_roles("u2", None) == ["c"]
+
+
+async def test_grants_delete_all_for_provider_is_scoped(backend: Backend) -> None:
+    grants = backend.grants
+    for g in [
+        PermissionGrant("P1", "U", "u1", None),
+        PermissionGrant("P2", "U", "u1", None),
+        PermissionGrant("P1", "U", "u1", "t1"),
+        PermissionGrant("P1", "U", "u2", None),
+        PermissionGrant("P1", "R", "u1", None),
+    ]:
+        await grants.add(g)
+    assert await grants.delete_all_for_provider("U", "u1", None) == 2
+    assert await grants.delete_all_for_provider("U", "u1", None) == 0
+    assert await grants.get_grants("U", "u1", None) == []
+    assert len(await grants.get_grants("U", "u1", "t1")) == 1
+    assert len(await grants.get_grants("U", "u2", None)) == 1
+    assert len(await grants.get_grants("R", "u1", None)) == 1
+
+
 # --- SQL-only: the database itself must enforce uniqueness, including NULL tenants ---
 
 

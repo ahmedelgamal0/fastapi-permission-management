@@ -59,10 +59,11 @@ fastapi-permission-management/
     api/
       router.py             # get_permissions_router(): the management endpoints below
       schemas.py            # Pydantic DTOs, shaped like ABP's GetPermissionListResultDto
+    contrib/fastapi_users.py  # optional [fastapi-users] extra: principal_dependency, PermissionsUserManagerMixin
     exceptions.py           # PermissionNotDefinedError, AuthorizationError mapped to 403
   tests/
   examples/
-    01_minimal.py ... 07_decorators_and_any.py   # numbered gallery, see examples/README.md
+    01_minimal.py ... 08_fastapi_users.py   # numbered gallery, see examples/README.md
     02_bookstore.py         # new-app example
     03_existing_app_jwt.py  # drop-in example for an app with existing JWT auth
 ```

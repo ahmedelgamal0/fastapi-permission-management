@@ -56,6 +56,19 @@ class InMemoryPermissionGrantStore:
         self._grants.remove(grant)
         return True
 
+    async def delete_all_for_provider(
+        self, provider_name: str, provider_key: str, tenant_id: str | None
+    ) -> int:
+        doomed = [
+            g
+            for g in self._grants
+            if g.provider_name == provider_name
+            and g.provider_key == provider_key
+            and g.tenant_id == tenant_id
+        ]
+        self._grants.difference_update(doomed)
+        return len(doomed)
+
 
 class InMemoryRoleStore:
     def __init__(self) -> None:
@@ -76,6 +89,9 @@ class InMemoryRoleStore:
             if role.name == name and role.tenant_id == tenant_id:
                 return copy.copy(role)
         return None
+
+    async def list_default(self, tenant_id: str | None) -> list[Role]:
+        return [r for r in await self.list(tenant_id) if r.is_default]
 
     async def list(self, tenant_id: str | None) -> list[Role]:
         return sorted(
@@ -114,6 +130,9 @@ class InMemoryUserRoleStore:
             self._roles[(user_id, tenant_id)] = unique
         else:
             self._roles.pop((user_id, tenant_id), None)
+
+    async def delete_all_for_user(self, user_id: str, tenant_id: str | None) -> None:
+        self._roles.pop((user_id, tenant_id), None)
 
     async def remove_role_from_all_users(self, role_name: str, tenant_id: str | None) -> None:
         for key in [k for k in self._roles if k[1] == tenant_id]:

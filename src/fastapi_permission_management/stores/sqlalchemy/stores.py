@@ -120,6 +120,19 @@ class SqlAlchemyPermissionGrantStore:
         )
         return bool(result.rowcount)  # type: ignore[attr-defined]
 
+    async def delete_all_for_provider(
+        self, provider_name: str, provider_key: str, tenant_id: str | None
+    ) -> int:
+        result = await self._session.execute(
+            delete(PermissionGrantModel).where(
+                PermissionGrantModel.provider_name == provider_name,
+                PermissionGrantModel.provider_key == provider_key,
+                _tenant_is(PermissionGrantModel.tenant_id, tenant_id),
+            )
+        )
+        await self._session.flush()
+        return int(result.rowcount)  # type: ignore[attr-defined]
+
 
 def _to_role(row: RoleModel) -> Role:
     return Role(
@@ -167,6 +180,14 @@ class SqlAlchemyRoleStore:
         )
         row = result.scalars().first()
         return _to_role(row) if row else None
+
+    async def list_default(self, tenant_id: str | None) -> list[Role]:
+        result = await self._session.execute(
+            select(RoleModel)
+            .where(RoleModel.is_default.is_(True), _tenant_is(RoleModel.tenant_id, tenant_id))
+            .order_by(RoleModel.name)
+        )
+        return [_to_role(r) for r in result.scalars()]
 
     async def list(self, tenant_id: str | None) -> list[Role]:
         result = await self._session.execute(
@@ -249,6 +270,15 @@ class SqlAlchemyUserRoleStore:
         self._session.add_all(
             UserRoleModel(user_id=user_id, tenant_id=tenant_id, role_name=r)
             for r in dict.fromkeys(roles)
+        )
+        await self._session.flush()
+
+    async def delete_all_for_user(self, user_id: str, tenant_id: str | None) -> None:
+        await self._session.execute(
+            delete(UserRoleModel).where(
+                UserRoleModel.user_id == user_id,
+                _tenant_is(UserRoleModel.tenant_id, tenant_id),
+            )
         )
         await self._session.flush()
 

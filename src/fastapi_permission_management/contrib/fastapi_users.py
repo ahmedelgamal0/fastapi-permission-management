@@ -1,0 +1,186 @@
+"""Optional `fastapi-users <https://github.com/fastapi-users/fastapi-users>`_ integration.
+
+``pip install "fastapi-permission-management[fastapi-users]"``
+
+fastapi-users authenticates; this package authorizes. Two pieces, both thin:
+
+* :func:`principal_dependency` turns the fastapi-users current user into a
+  :class:`CurrentPrincipal`, for ``setup_permissions(..., principal_dependency=...)``.
+* :class:`PermissionsUserManagerMixin` gives new users the default roles and cleans up a
+  deleted user's role assignments and direct grants.
+
+Nothing in the core package imports this module or fastapi-users.
+"""
+
+from __future__ import annotations
+
+import inspect
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from contextlib import asynccontextmanager
+from typing import TYPE_CHECKING, Any
+
+from fastapi import Depends
+
+from fastapi_permission_management.cache import PermissionCache
+from fastapi_permission_management.principal import CurrentPrincipal
+from fastapi_permission_management.stores.sqlalchemy import (
+    SqlAlchemyPermissionGrantStore,
+    SqlAlchemyRoleStore,
+    SqlAlchemyUserRoleStore,
+)
+from fastapi_permission_management.value_providers import USER_PROVIDER
+
+if TYPE_CHECKING:
+    from fastapi import Request
+    from fastapi_users import FastAPIUsers
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+try:
+    import fastapi_users as _fastapi_users  # noqa: F401
+except ImportError as exc:  # pragma: no cover - exercised by a sys.modules-patching test
+    raise ImportError(
+        "fastapi_permission_management.contrib.fastapi_users requires the 'fastapi-users' "
+        'extra: pip install "fastapi-permission-management[fastapi-users]"'
+    ) from exc
+
+__all__ = ["PermissionsUserManagerMixin", "principal_dependency"]
+
+
+def principal_dependency(
+    fastapi_users: FastAPIUsers[Any, Any],
+    *,
+    active: bool = True,
+    verified: bool = False,
+    superuser_role: str | None = None,
+    tenant_getter: Callable[[Any], str | None] | None = None,
+    roles_getter: Callable[[Any], Iterable[str]] | None = None,
+) -> Callable[..., Awaitable[CurrentPrincipal | None]]:
+    """Build a principal dependency from a ``FastAPIUsers`` instance.
+
+    Anonymous requests, and users that are inactive (``active=True``) or unverified
+    (``verified=True``), yield ``None``, so the permission dependencies answer 401 themselves.
+
+    ``superuser_role`` adds that role name to every ``is_superuser`` user; ``roles_getter``
+    returns role names the app stores on the user; ``tenant_getter`` maps a user to its tenant
+    (fastapi-users has none; default is the host). Roles on the principal are only used with
+    ``role_source="principal"`` (the default) or ``"both"`` in ``setup_permissions``.
+    """
+    current_user = fastapi_users.current_user(optional=True, active=active, verified=verified)
+
+    async def dependency(user: Any = Depends(current_user)) -> CurrentPrincipal | None:
+        if user is None:
+            return None
+        roles: list[str] = list(roles_getter(user)) if roles_getter is not None else []
+        if superuser_role is not None and getattr(user, "is_superuser", False):
+            roles.append(superuser_role)
+        return CurrentPrincipal(
+            user_id=str(user.id),
+            roles=list(dict.fromkeys(roles)),
+            tenant_id=tenant_getter(user) if tenant_getter is not None else None,
+        )
+
+    return dependency
+
+
+def _is_sqlalchemy_user_db(user_db: Any) -> bool:
+    try:
+        from fastapi_users_db_sqlalchemy import SQLAlchemyUserDatabase
+    except ImportError:
+        return False
+    return isinstance(user_db, SQLAlchemyUserDatabase)
+
+
+class PermissionsUserManagerMixin:
+    """``UserManager`` mixin: default roles on register, cleanup on delete.
+
+    Put it **before** the fastapi-users base classes. If the app overrides
+    ``on_after_register`` / ``on_after_delete`` in the same class, call ``super()`` there::
+
+        class UserManager(PermissionsUserManagerMixin, UUIDIDMixin, BaseUserManager[User, UUID]):
+            permissions_cache = cache  # the cache given to setup_permissions
+
+    Configuration (class attributes, all optional):
+
+    * ``permissions_tenant_getter``: ``user -> tenant_id`` (default: host).
+    * ``permissions_cache``: invalidated when a user's direct grants are deleted.
+    * ``permissions_session_factory``: a zero-argument callable returning an ``AsyncSession``
+      (for example an ``async_sessionmaker``). If unset, ``user_db.session`` is used when the user
+      database is ``SQLAlchemyUserDatabase``; any other user database requires the factory.
+
+    **Commits.** The package's stores only flush. This mixin owns the unit of work of its hooks:
+    it commits at the end of each hook (on ``user_db.session``, which fastapi-users has already
+    committed the user on; or on its own session from the factory), and rolls back on errors.
+    """
+
+    permissions_tenant_getter: Callable[[Any], str | None] | None = None
+    permissions_cache: PermissionCache | None = None
+    permissions_session_factory: Callable[[], AsyncSession] | None = None
+
+    def _permissions_tenant(self, user: Any) -> str | None:
+        # Read through the class: a plain function stored on it must not bind to ``self``.
+        getter = type(self).permissions_tenant_getter
+        return getter(user) if getter is not None else None
+
+    @asynccontextmanager
+    async def _permissions_session(self) -> AsyncIterator[AsyncSession]:
+        factory = type(self).permissions_session_factory
+        if factory is not None:
+            async with factory() as session:
+                try:
+                    yield session
+                    await session.commit()
+                except BaseException:
+                    await session.rollback()
+                    raise
+            return
+        user_db: Any = getattr(self, "user_db", None)
+        if not _is_sqlalchemy_user_db(user_db):
+            raise RuntimeError(
+                "PermissionsUserManagerMixin needs a database session: use "
+                "SQLAlchemyUserDatabase, or set `permissions_session_factory` on the user manager."
+            )
+        shared: AsyncSession = user_db.session
+        try:
+            yield shared
+            await shared.commit()
+        except BaseException:
+            await shared.rollback()
+            raise
+
+    async def on_after_register(self, user: Any, request: Request | None = None) -> None:
+        """Assign every ``is_default`` role of the user's tenant, then run the app's hook."""
+        tenant_id = self._permissions_tenant(user)
+        async with self._permissions_session() as session:
+            defaults = await SqlAlchemyRoleStore(session).list_default(tenant_id)
+            if defaults:
+                store = SqlAlchemyUserRoleStore(session)
+                user_id = str(user.id)
+                current = await store.get_roles(user_id, tenant_id)
+                names = list(dict.fromkeys([*current, *(r.name for r in defaults)]))
+                await store.set_roles(user_id, tenant_id, names)
+        parent: Any = super()
+        hook = getattr(parent, "on_after_register", None)
+        if hook is not None:
+            await _maybe_await(hook(user, request))
+
+    async def on_after_delete(self, user: Any, request: Request | None = None) -> None:
+        """Remove the user's role assignments and direct grants, then run the app's hook."""
+        tenant_id = self._permissions_tenant(user)
+        user_id = str(user.id)
+        async with self._permissions_session() as session:
+            await SqlAlchemyUserRoleStore(session).delete_all_for_user(user_id, tenant_id)
+            await SqlAlchemyPermissionGrantStore(session).delete_all_for_provider(
+                USER_PROVIDER, user_id, tenant_id
+            )
+        # After the commit, so a concurrent check cannot re-cache the old grants.
+        if self.permissions_cache is not None:
+            await self.permissions_cache.invalidate(USER_PROVIDER, user_id, tenant_id)
+        parent: Any = super()
+        hook = getattr(parent, "on_after_delete", None)
+        if hook is not None:
+            await _maybe_await(hook(user, request))
+
+
+async def _maybe_await(value: Any) -> None:
+    if inspect.isawaitable(value):
+        await value
