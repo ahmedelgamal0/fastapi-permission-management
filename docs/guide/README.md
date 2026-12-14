@@ -11,6 +11,7 @@ for the 2-minute quick start; the design is in
 - [Seeding](seeding.md)
 - [Management API](management-api.md)
 - [Multi-tenancy](multi-tenancy.md)
+- [Storage backends](storage-backends.md)
 - [Database and Alembic](database-and-alembic.md)
 - [Caching](caching.md)
 - [fastapi-users](fastapi-users.md)

@@ -50,6 +50,8 @@ fastapi-permission-management/
       sqlalchemy/
         models.py           # tables: perm_roles, perm_user_roles, perm_grants (unique on name+provider_name+provider_key+tenant_id)
         stores.py           # async implementations taking an AsyncSession
+        backend.py          # SqlAlchemyBackend: the default StorageBackend
+      backend.py            # StorageBackend protocol (stores + commit/rollback) and InMemoryBackend
       memory.py             # in-memory stores for tests and prototypes
     cache.py                # PermissionCache ABC, InMemoryPermissionCache (TTL), RedisPermissionCache (extra)
     dependencies.py         # require_permission(*names, require_all=True), require_any_permission, get_permission_checker

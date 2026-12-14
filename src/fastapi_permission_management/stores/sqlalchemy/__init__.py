@@ -1,5 +1,9 @@
 """SQLAlchemy 2.0 async backend."""
 
+from fastapi_permission_management.stores.sqlalchemy.backend import (
+    SqlAlchemyBackend,
+    SqlAlchemySession,
+)
 from fastapi_permission_management.stores.sqlalchemy.models import (
     PermissionGrantModel,
     RoleModel,
@@ -17,8 +21,10 @@ from fastapi_permission_management.stores.sqlalchemy.stores import (
 __all__ = [
     "PermissionGrantModel",
     "RoleModel",
+    "SqlAlchemyBackend",
     "SqlAlchemyPermissionGrantStore",
     "SqlAlchemyRoleStore",
+    "SqlAlchemySession",
     "SqlAlchemyUserRoleStore",
     "UserRoleModel",
     "create_all",

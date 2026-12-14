@@ -4,14 +4,13 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Callable, Iterable, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import fastapi.routing
 from fastapi import APIRouter, FastAPI
 from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute
-from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.routing import BaseRoute, Mount
 
 from fastapi_permission_management.api.permissions import PermissionManagementPermissions
@@ -27,11 +26,8 @@ from fastapi_permission_management.dependencies import (
 from fastapi_permission_management.exceptions import RoutePermissionError
 from fastapi_permission_management.manager import PermissionManager
 from fastapi_permission_management.seed import PermissionDataSeeder
-from fastapi_permission_management.stores.sqlalchemy import (
-    SqlAlchemyPermissionGrantStore,
-    SqlAlchemyRoleStore,
-    SqlAlchemyUserRoleStore,
-)
+from fastapi_permission_management.stores.backend import StorageBackend
+from fastapi_permission_management.stores.base import RoleStore, UserRoleStore
 from fastapi_permission_management.value_providers import (
     ClientPermissionValueProvider,
     PermissionValueProvider,
@@ -40,7 +36,19 @@ from fastapi_permission_management.value_providers import (
     UserPermissionValueProvider,
 )
 
-ValueProviderFactory = Callable[[AsyncSession], Sequence[PermissionValueProvider]]
+#: ``ctx -> providers``; ``ctx`` is what the session dependency yields.
+ValueProviderFactory = Callable[[Any], Sequence[PermissionValueProvider]]
+
+
+def _default_backend() -> StorageBackend[Any]:
+    from fastapi_permission_management.stores.sqlalchemy import SqlAlchemyBackend
+
+    return SqlAlchemyBackend()
+
+
+async def _no_session() -> None:
+    """Default session dependency for backends that need no per-request context."""
+    return None
 
 
 def _required_names(dependant: Dependant) -> Iterable[str]:
@@ -79,48 +87,50 @@ class PermissionsModule:
     cache: PermissionCache | None
     role_source: RoleSource
     value_providers: ValueProviderFactory | None = None
+    backend: StorageBackend[Any] = field(default_factory=_default_backend)
 
-    def create_providers(self, session: AsyncSession) -> list[PermissionValueProvider]:
+    # ``session`` is the backend context: whatever the session dependency yields
+    # (the SQLAlchemy session for SQLAlchemy, ``None`` for backends without one).
+
+    def create_providers(self, session: Any = None) -> list[PermissionValueProvider]:
         if self.value_providers is not None:
             return list(self.value_providers(session))
-        grants = SqlAlchemyPermissionGrantStore(session)
+        grants = self.backend.grant_store(session)
         return [
             UserPermissionValueProvider(grants),
             RolePermissionValueProvider(
-                grants, SqlAlchemyUserRoleStore(session), role_source=self.role_source
+                grants, self.backend.user_role_store(session), role_source=self.role_source
             ),
             ClientPermissionValueProvider(grants),
         ]
 
-    def create_checker(self, session: AsyncSession) -> PermissionChecker:
+    def create_checker(self, session: Any = None) -> PermissionChecker:
         return PermissionChecker(self.definitions, self.create_providers(session), self.cache)
 
-    def create_manager(self, session: AsyncSession) -> PermissionManager:
-        return PermissionManager(
-            self.definitions, SqlAlchemyPermissionGrantStore(session), self.cache
-        )
+    def create_manager(self, session: Any = None) -> PermissionManager:
+        return PermissionManager(self.definitions, self.backend.grant_store(session), self.cache)
 
     def create_seeder(
         self,
-        session: AsyncSession,
+        session: Any = None,
         *,
         admin_role: str = "admin",
         static_roles: Sequence[str] = (),
     ) -> PermissionDataSeeder:
         return PermissionDataSeeder(
             self.definitions,
-            SqlAlchemyRoleStore(session),
-            SqlAlchemyPermissionGrantStore(session),
+            self.backend.role_store(session),
+            self.backend.grant_store(session),
             self.cache,
             admin_role=admin_role,
             static_roles=static_roles,
         )
 
-    def create_role_store(self, session: AsyncSession) -> SqlAlchemyRoleStore:
-        return SqlAlchemyRoleStore(session)
+    def create_role_store(self, session: Any = None) -> RoleStore:
+        return self.backend.role_store(session)
 
-    def create_user_role_store(self, session: AsyncSession) -> SqlAlchemyUserRoleStore:
-        return SqlAlchemyUserRoleStore(session)
+    def create_user_role_store(self, session: Any = None) -> UserRoleStore:
+        return self.backend.user_role_store(session)
 
     @property
     def router(self) -> APIRouter:
@@ -148,20 +158,31 @@ def setup_permissions(
     app: FastAPI,
     providers: Sequence[PermissionDefinitionProvider],
     principal_dependency: Callable[..., Any],
-    session_dependency: Callable[..., Any],
+    session_dependency: Callable[..., Any] | None = None,
     cache: PermissionCache | None = None,
     role_source: RoleSource = "principal",
     value_providers: ValueProviderFactory | None = None,
+    backend: StorageBackend[Any] | None = None,
 ) -> PermissionsModule:
     """Wire permissions into ``app``.
 
     ``principal_dependency`` returns a ``CurrentPrincipal`` (or ``None`` when anonymous) and
-    ``session_dependency`` yields the app's ``AsyncSession``; both are the app's own
-    dependencies and are registered through ``app.dependency_overrides``.
-    ``value_providers`` is an optional factory ``session -> providers`` replacing the default
+    ``session_dependency`` yields the backend context (for the default SQLAlchemy backend the
+    app's SQLAlchemy session); both are the app's own dependencies and are registered through
+    ``app.dependency_overrides``. ``backend`` selects the storage (default
+    ``SqlAlchemyBackend()``, which requires ``session_dependency``); backends without a
+    per-request context may omit ``session_dependency``, which then yields ``None``.
+    ``value_providers`` is an optional factory ``ctx -> providers`` replacing the default
     User, Role, Client chain. Routes are scanned at startup (and by ``validate_routes``);
     undefined permissions raise ``RoutePermissionError``.
     """
+    if backend is None:
+        if session_dependency is None:
+            raise ValueError(
+                "session_dependency is required with the default SQLAlchemy backend; "
+                "pass it, or pass `backend=` for a backend that needs no session."
+            )
+        backend = _default_backend()
     all_providers = list(providers)
     if not any(isinstance(p, PermissionManagementPermissions) for p in all_providers):
         all_providers.append(PermissionManagementPermissions())  # guards the management router
@@ -170,10 +191,13 @@ def setup_permissions(
         cache=cache,
         role_source=role_source,
         value_providers=value_providers,
+        backend=backend,
     )
     app.state.permissions = module
     app.dependency_overrides[_principal_placeholder] = principal_dependency
-    app.dependency_overrides[_session_placeholder] = session_dependency
+    app.dependency_overrides[_session_placeholder] = (
+        session_dependency if session_dependency is not None else _no_session
+    )
 
     original = app.router.lifespan_context
 

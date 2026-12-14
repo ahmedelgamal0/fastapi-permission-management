@@ -43,6 +43,7 @@ from fastapi_permission_management.principal import CurrentPrincipal
 from fastapi_permission_management.seed import PermissionDataSeeder, SeedResult
 from fastapi_permission_management.setup import PermissionsModule, setup_permissions
 from fastapi_permission_management.stores import (
+    InMemoryBackend,
     InMemoryPermissionGrantStore,
     InMemoryRoleStore,
     InMemoryUserRoleStore,
@@ -50,8 +51,10 @@ from fastapi_permission_management.stores import (
     PermissionGrantStore,
     Role,
     RoleStore,
+    StorageBackend,
     UserRoleStore,
 )
+from fastapi_permission_management.stores.sqlalchemy import SqlAlchemyBackend
 from fastapi_permission_management.value_providers import (
     ClientPermissionValueProvider,
     PermissionGrantResult,
@@ -70,6 +73,7 @@ __all__ = [
     "CurrentPrincipal",
     "DuplicatePermissionError",
     "GrantedProvider",
+    "InMemoryBackend",
     "InMemoryPermissionCache",
     "InMemoryPermissionGrantStore",
     "InMemoryRoleStore",
@@ -101,6 +105,8 @@ __all__ = [
     "RoleStore",
     "RoutePermissionError",
     "SeedResult",
+    "SqlAlchemyBackend",
+    "StorageBackend",
     "UserPermissionValueProvider",
     "UserRoleStore",
     "__version__",

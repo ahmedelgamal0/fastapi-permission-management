@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Collection
+from typing import Any
 
 from fastapi_permission_management.stores.base import PermissionGrant, Role
 
@@ -11,6 +12,13 @@ from fastapi_permission_management.stores.base import PermissionGrant, Role
 class InMemoryPermissionGrantStore:
     def __init__(self) -> None:
         self._grants: set[PermissionGrant] = set()
+
+    def snapshot(self) -> Any:
+        """The current state, for ``InMemoryBackend`` rollbacks."""
+        return self._grants
+
+    def restore(self, state: Any) -> None:
+        self._grants = state
 
     async def get_grants(
         self, provider_name: str, provider_key: str, tenant_id: str | None
@@ -74,6 +82,13 @@ class InMemoryRoleStore:
     def __init__(self) -> None:
         self._roles: dict[str, Role] = {}
 
+    def snapshot(self) -> Any:
+        """The current state, for ``InMemoryBackend`` rollbacks."""
+        return self._roles
+
+    def restore(self, state: Any) -> None:
+        self._roles = state
+
     def _name_taken(self, name: str, tenant_id: str | None, exclude_id: str | None) -> bool:
         return any(
             r.name == name and r.tenant_id == tenant_id and r.id != exclude_id
@@ -120,6 +135,13 @@ class InMemoryRoleStore:
 class InMemoryUserRoleStore:
     def __init__(self) -> None:
         self._roles: dict[tuple[str, str | None], list[str]] = {}
+
+    def snapshot(self) -> Any:
+        """The current state, for ``InMemoryBackend`` rollbacks."""
+        return self._roles
+
+    def restore(self, state: Any) -> None:
+        self._roles = state
 
     async def get_roles(self, user_id: str, tenant_id: str | None) -> list[str]:
         return list(self._roles.get((user_id, tenant_id), []))

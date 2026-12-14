@@ -194,6 +194,7 @@ The full design is in [ARCHITECTURE.md](https://github.com/ahmedelgamal0/fastapi
 - [Seeding](https://github.com/ahmedelgamal0/fastapi-permission-management/blob/main/docs/guide/seeding.md)
 - [Management API](https://github.com/ahmedelgamal0/fastapi-permission-management/blob/main/docs/guide/management-api.md): endpoints and a security note
 - [Multi-tenancy](https://github.com/ahmedelgamal0/fastapi-permission-management/blob/main/docs/guide/multi-tenancy.md)
+- [Storage backends](https://github.com/ahmedelgamal0/fastapi-permission-management/blob/main/docs/guide/storage-backends.md): SQLAlchemy, in-memory, writing your own
 - [Database and Alembic](https://github.com/ahmedelgamal0/fastapi-permission-management/blob/main/docs/guide/database-and-alembic.md)
 - [Caching](https://github.com/ahmedelgamal0/fastapi-permission-management/blob/main/docs/guide/caching.md)
 - [fastapi-users](https://github.com/ahmedelgamal0/fastapi-permission-management/blob/main/docs/guide/fastapi-users.md)
