@@ -33,6 +33,19 @@ jobs:
       id-token: write
       actions: read
     steps:
+      # Public repo: never let the agent run code from a fork's PR (it runs with write access
+      # and secrets, and restrict_untrusted_prs is off for our own claude[bot] PRs).
+      - name: Refuse pull requests from forks
+        if: github.event.issue.pull_request || github.event.pull_request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUM: ${{ github.event.issue.number || github.event.pull_request.number }}
+        run: |
+          cross=$(gh pr view "$NUM" --repo "$GITHUB_REPOSITORY" --json isCrossRepository --jq .isCrossRepository)
+          if [ "$cross" != "false" ]; then
+            echo "::error::PR #$NUM is from a fork (or could not be checked); the agent only works on branches in this repo."
+            exit 1
+          fi
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
