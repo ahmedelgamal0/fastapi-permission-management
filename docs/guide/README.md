@@ -17,3 +17,4 @@ for the 2-minute quick start; the design is in
 - [fastapi-users](fastapi-users.md)
 - [SQLModel](sqlmodel.md)
 - [MongoDB with Beanie](beanie-mongodb.md)
+- [Tortoise ORM](tortoise.md)

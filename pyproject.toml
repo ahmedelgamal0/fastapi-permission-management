@@ -46,6 +46,9 @@ fastapi-users = ["fastapi-users>=13"]
 beanie = [
     "beanie>=1.26",
 ]
+tortoise = [
+    "tortoise-orm>=0.21",
+]
 
 [dependency-groups]
 dev = [
