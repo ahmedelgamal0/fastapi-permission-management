@@ -111,7 +111,7 @@ class BeaniePermissionGrantStore:
     async def delete(self, grant: PermissionGrant) -> bool:
         result = await PermissionGrantDocument.find(
             self._match(grant), session=self._session
-        ).delete()
+        ).delete(session=self._session)
         return _deleted(result) > 0
 
     async def delete_all_for_provider(
@@ -120,7 +120,7 @@ class BeaniePermissionGrantStore:
         result = await PermissionGrantDocument.find(
             {"provider_name": provider_name, "provider_key": provider_key, "tenant_id": tenant_id},
             session=self._session,
-        ).delete()
+        ).delete(session=self._session)
         return _deleted(result)
 
 
@@ -213,7 +213,9 @@ class BeanieRoleStore:
         oid = _object_id(role_id)
         if oid is None:
             return False
-        result = await RoleDocument.find({"_id": oid}, session=self._session).delete()
+        result = await RoleDocument.find({"_id": oid}, session=self._session).delete(
+            session=self._session
+        )
         return _deleted(result) > 0
 
 
@@ -243,12 +245,12 @@ class BeanieUserRoleStore:
     async def delete_all_for_user(self, user_id: str, tenant_id: str | None) -> None:
         await UserRoleDocument.find(
             {"user_id": user_id, "tenant_id": tenant_id}, session=self._session
-        ).delete()
+        ).delete(session=self._session)
 
     async def remove_role_from_all_users(self, role_name: str, tenant_id: str | None) -> None:
         await UserRoleDocument.find(
             {"role_name": role_name, "tenant_id": tenant_id}, session=self._session
-        ).delete()
+        ).delete(session=self._session)
 
     async def rename_role(self, old_name: str, new_name: str, tenant_id: str | None) -> None:
         # Drop old rows of users who already hold the new name (avoids a unique violation).
@@ -262,7 +264,7 @@ class BeanieUserRoleStore:
             await UserRoleDocument.find(
                 {"role_name": old_name, "tenant_id": tenant_id, "user_id": {"$in": holders}},
                 session=self._session,
-            ).delete()
+            ).delete(session=self._session)
         await UserRoleDocument.find(
             {"role_name": old_name, "tenant_id": tenant_id}, session=self._session
         ).update({"$set": {"role_name": new_name}}, session=self._session)
