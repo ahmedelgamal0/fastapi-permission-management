@@ -26,6 +26,8 @@ uv run uvicorn examples.01_minimal:app --reload
 | [`10_tortoise.py`](10_tortoise.py) | Tortoise ORM: an `Article` model, `Tortoise.init` with the package's models, a transaction per request, seeded admin, management API | `uvicorn examples.10_tortoise:app --reload` |
 | [`11_piccolo.py`](11_piccolo.py) | Piccolo ORM: an `Article` table, the package's tables on the engine, a transaction per request, seeded admin, management API | `uvicorn examples.11_piccolo:app --reload` |
 | [`12_beanie_mongodb.py`](12_beanie_mongodb.py) | MongoDB with Beanie: `init_beanie`, an `Article` document, seeded admin, optional transactions (`MONGODB_TRANSACTIONS=1`) | `uvicorn examples.12_beanie_mongodb:app --reload` |
+| [`13_existing_api_keys.py`](13_existing_api_keys.py) | Mode A: adapt an app's own API keys (scopes become roles) next to user auth, nothing new stored | `uvicorn examples.13_existing_api_keys:app --reload` |
+| [`14_api_keys.py`](14_api_keys.py) | Mode B: built-in API keys: an admin creates a key, grants it a permission, a script uses it, revoke gives 401 | `uvicorn examples.14_api_keys:app --reload` |
 
 > **Header auth is for demos only.** The examples trust `X-User`, `X-Roles` and `X-Tenant`
 > headers so they stay self-contained. Anyone can send those headers; never ship that. Replace

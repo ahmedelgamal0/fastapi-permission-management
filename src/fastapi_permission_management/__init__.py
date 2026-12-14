@@ -41,6 +41,7 @@ from fastapi_permission_management.manager import (
     PermissionManager,
 )
 from fastapi_permission_management.principal import CurrentPrincipal
+from fastapi_permission_management.principals import first_principal
 from fastapi_permission_management.seed import PermissionDataSeeder, SeedResult
 from fastapi_permission_management.setup import PermissionsModule, setup_permissions
 from fastapi_permission_management.stores import (
@@ -142,6 +143,7 @@ __all__ = [
     "UserPermissionValueProvider",
     "UserRoleStore",
     "__version__",
+    "first_principal",
     "get_permission_checker",
     "get_permissions_router",
     "permission_required",

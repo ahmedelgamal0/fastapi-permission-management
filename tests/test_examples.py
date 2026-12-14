@@ -75,8 +75,8 @@ def jwt_secret(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ADMIN_PASSWORD", "admin-password-123")
 
 
-def test_gallery_has_the_twelve_examples() -> None:
-    assert len(ALL_EXAMPLES) == 12
+def test_gallery_has_the_fourteen_examples() -> None:
+    assert len(ALL_EXAMPLES) == 14
 
 
 @pytest.mark.parametrize("name", ALL_EXAMPLES)
@@ -448,3 +448,32 @@ async def test_readme_quickstart_runs(tmp_path: Path, monkeypatch: pytest.Monkey
             assert resp.status_code == 200
             assert resp.json() == {"report": "ok"}
     await namespace["engine"].dispose()  # type: ignore[attr-defined]
+
+
+async def test_13_existing_api_keys() -> None:
+    async with running("13_existing_api_keys") as c:
+        assert (await c.get("/reports")).status_code == 401
+        assert (await c.get("/reports", headers={"x-api-key": "not-a-key"})).status_code == 401
+        assert (await c.get("/reports", headers={"x-api-key": "key-reader"})).status_code == 403
+        assert (await c.get("/reports", headers={"x-api-key": "key-billing"})).status_code == 200
+        assert (await c.get("/reports", headers={"x-api-key": "key-direct"})).status_code == 200
+        assert (await c.get("/reports", headers=hdr(roles="admin"))).status_code == 200
+
+
+async def test_14_api_keys_create_grant_use_revoke() -> None:
+    async with running("14_api_keys") as c:
+        admin = hdr(roles="admin")
+        body = {"name": "report script", "client_id": "report-script"}
+        created = await c.post(f"{API}/api-keys", json=body, headers=admin)
+        assert created.status_code == 201
+        key, key_id = created.json()["key"], created.json()["id"]
+        script = {"x-api-key": key}
+        assert (await c.get("/reports", headers=script)).status_code == 403
+        params = {"provider_name": "C", "provider_key": "report-script"}
+        url = f"{API}/permissions"
+        put = await c.put(url, params=params, headers=admin, **grant_body("Reports.View"))
+        assert put.status_code == 204
+        assert (await c.get("/reports", headers=script)).status_code == 200
+        assert (await c.get("/reports", headers=script)).status_code == 200  # served from cache
+        assert (await c.delete(f"{API}/api-keys/{key_id}", headers=admin)).status_code == 204
+        assert (await c.get("/reports", headers=script)).status_code == 401
