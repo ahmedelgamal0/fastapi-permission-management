@@ -14,6 +14,7 @@ for the 2-minute quick start; the design is in
 - [Storage backends](storage-backends.md)
 - [Database and Alembic](database-and-alembic.md)
 - [Caching](caching.md)
+- [API keys](api-keys.md)
 - [fastapi-users](fastapi-users.md)
 - [SQLModel](sqlmodel.md)
 - [MongoDB with Beanie](beanie-mongodb.md)

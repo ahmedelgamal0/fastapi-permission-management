@@ -156,6 +156,8 @@ Each one is a single runnable file, tested in CI. Header auth in them is for dem
 | [`06_ui_flags.py`](https://github.com/ahmedelgamal0/fastapi-permission-management/blob/main/examples/06_ui_flags.py) | Permission flags for a frontend, and checks inside a route |
 | [`07_decorators_and_any.py`](https://github.com/ahmedelgamal0/fastapi-permission-management/blob/main/examples/07_decorators_and_any.py) | `@permission_required`, `require_any_permission`, `require_all=False` |
 | [`08_fastapi_users.py`](https://github.com/ahmedelgamal0/fastapi-permission-management/blob/main/examples/08_fastapi_users.py) | Roles on top of fastapi-users: register, 403, an admin assigns a role, 200 |
+| [`13_existing_api_keys.py`](https://github.com/ahmedelgamal0/fastapi-permission-management/blob/main/examples/13_existing_api_keys.py) | API keys you already have, plugged in as clients ([guide](https://github.com/ahmedelgamal0/fastapi-permission-management/blob/main/docs/guide/api-keys.md)) |
+| [`14_api_keys.py`](https://github.com/ahmedelgamal0/fastapi-permission-management/blob/main/examples/14_api_keys.py) | Built-in API keys: create, grant, use, revoke |
 
 ## How it works
 

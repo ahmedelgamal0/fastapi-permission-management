@@ -10,7 +10,10 @@ from typing import Any
 import fastapi.routing
 from fastapi import APIRouter, FastAPI
 from fastapi.dependencies.models import Dependant
+from fastapi.dependencies.utils import get_dependant
+from fastapi.encoders import jsonable_encoder
 from fastapi.routing import APIRoute
+from fastapi.security.base import SecurityBase
 from starlette.routing import BaseRoute, Mount
 
 from fastapi_permission_management.api.permissions import PermissionManagementPermissions
@@ -77,6 +80,50 @@ def _iter_api_routes(routes: Sequence[BaseRoute]) -> Iterable[tuple[str, Iterabl
             yield effective.path, effective.methods or (), effective.dependant
         elif isinstance(route, Mount):
             yield from _iter_api_routes(getattr(route.app, "routes", []))
+
+
+def _uses_call(dependant: Dependant, call: Callable[..., Any]) -> bool:
+    return dependant.call is call or any(_uses_call(sub, call) for sub in dependant.dependencies)
+
+
+def _security_schemes(dependant: Dependant) -> Iterable[SecurityBase]:
+    if isinstance(dependant.call, SecurityBase):
+        yield dependant.call
+    for sub in dependant.dependencies:
+        yield from _security_schemes(sub)
+
+
+def _document_principal_security(app: FastAPI, principal_dependency: Callable[..., Any]) -> None:
+    """Show the security schemes of ``principal_dependency`` in OpenAPI.
+
+    The principal is wired through ``dependency_overrides``, which FastAPI's schema generation
+    ignores, so without this its ``APIKeyHeader`` / ``OAuth2...`` schemes would be invisible.
+    Every scheme becomes an alternative requirement (``first_principal`` accepts any one).
+    """
+    schemes = {
+        s.scheme_name: jsonable_encoder(s.model, by_alias=True, exclude_none=True)
+        for s in _security_schemes(get_dependant(path="", call=principal_dependency))
+    }
+    if not schemes:
+        return
+    original = app.openapi
+    patched: set[int] = set()
+
+    def openapi() -> dict[str, Any]:
+        schema = original()
+        if id(schema) not in patched:
+            patched.add(id(schema))
+            schema.setdefault("components", {}).setdefault("securitySchemes", {}).update(schemes)
+            for path, methods, dependant in _iter_api_routes(app.routes):
+                if not _uses_call(dependant, _principal_placeholder):
+                    continue
+                for method in methods:
+                    operation = schema.get("paths", {}).get(path, {}).get(method.lower())
+                    if operation is not None:
+                        operation.setdefault("security", []).extend({n: []} for n in schemes)
+        return schema
+
+    app.openapi = openapi  # type: ignore[method-assign]
 
 
 @dataclass
@@ -195,6 +242,7 @@ def setup_permissions(
     )
     app.state.permissions = module
     app.dependency_overrides[_principal_placeholder] = principal_dependency
+    _document_principal_security(app, principal_dependency)
     app.dependency_overrides[_session_placeholder] = (
         session_dependency if session_dependency is not None else _no_session
     )
