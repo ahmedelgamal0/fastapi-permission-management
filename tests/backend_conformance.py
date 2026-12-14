@@ -49,6 +49,9 @@ class BackendHandle:
     session_dependency: Callable[..., Any] | None
     #: Opens a fresh context (a new session / transaction handle; ``None`` if there is none).
     open_ctx: Callable[[], AbstractAsyncContextManager[Any]]
+    #: False for a backend that applies writes immediately (e.g. Beanie without a transaction):
+    #: the rollback tests are skipped for it.
+    supports_rollback: bool = True
 
 
 BackendFactory = Callable[[], AbstractAsyncContextManager[BackendHandle]]
@@ -104,11 +107,102 @@ async def _in_memory_backend() -> AsyncIterator[BackendHandle]:
     yield BackendHandle(InMemoryBackend(), None, open_ctx)
 
 
+def _beanie_major() -> int:
+    from importlib.metadata import version
+
+    return int(version("beanie").split(".")[0])
+
+
+@asynccontextmanager
+async def beanie_database(*, transactions: bool) -> AsyncIterator[tuple[Any, Any]]:
+    """A throwaway MongoDB database as ``(client, database)``, dropped afterwards.
+
+    Uses the real server in ``MONGODB_URL`` (CI runs a single-node replica set). Without it,
+    falls back to ``mongomock-motor`` (Beanie 1.x only, no transactions); otherwise skips
+    with the reason.
+    """
+    import inspect
+    import os
+    import uuid
+
+    url = os.environ.get("MONGODB_URL")
+    name = f"fpm_test_{uuid.uuid4().hex[:12]}"
+    if url:
+        if _beanie_major() >= 2:
+            from pymongo import AsyncMongoClient
+
+            client: Any = AsyncMongoClient(url)
+        else:
+            from motor.motor_asyncio import AsyncIOMotorClient
+
+            client = AsyncIOMotorClient(url)
+    elif transactions:
+        pytest.skip("MONGODB_URL is not set: transactions need a real MongoDB replica set")
+    elif _beanie_major() >= 2:
+        pytest.skip("MONGODB_URL is not set and mongomock-motor only works with Beanie < 2")
+    else:
+        from mongomock_motor import AsyncMongoMockClient
+
+        client = AsyncMongoMockClient()
+    try:
+        yield client, client[name]
+    finally:
+        await client.drop_database(name)
+        closed = client.close()
+        if inspect.isawaitable(closed):
+            await closed
+
+
+async def _beanie_handle(transactions: bool) -> AsyncIterator[BackendHandle]:
+    from beanie import init_beanie
+
+    from fastapi_permission_management.stores.beanie import (
+        BeanieBackend,
+        document_models,
+        transaction_session,
+    )
+
+    async with beanie_database(transactions=transactions) as (client, database):
+        await init_beanie(database=database, document_models=document_models())
+
+        @asynccontextmanager
+        async def open_ctx() -> AsyncIterator[Any]:
+            if transactions:
+                async with transaction_session(client) as session:
+                    yield session
+            else:
+                yield None
+
+        async def get_session() -> AsyncIterator[Any]:
+            async with open_ctx() as session:
+                yield session
+
+        yield BackendHandle(
+            BeanieBackend(), get_session if transactions else None, open_ctx, transactions
+        )
+
+
+@asynccontextmanager
+async def _beanie_backend() -> AsyncIterator[BackendHandle]:
+    """No client session: writes apply immediately, rollback cannot undo them."""
+    async for handle in _beanie_handle(transactions=False):
+        yield handle
+
+
+@asynccontextmanager
+async def _beanie_transactional_backend() -> AsyncIterator[BackendHandle]:
+    """A client session with a transaction per request (needs a replica set)."""
+    async for handle in _beanie_handle(transactions=True):
+        yield handle
+
+
 #: Add a backend here to run the whole contract against it.
 BACKENDS: dict[str, BackendFactory] = {
     "sqlalchemy": _sqlalchemy_backend,
     "sqlmodel": _sqlmodel_backend,
     "memory": _in_memory_backend,
+    "beanie": _beanie_backend,
+    "beanie-transactions": _beanie_transactional_backend,
 }
 
 N = PermissionManagementPermissionNames
@@ -329,6 +423,8 @@ class BackendContract:
             assert await handle.backend.user_role_store(ctx).get_roles("u", None) == ["kept"]
 
     async def test_rollback_discards_uncommitted_writes(self, handle: BackendHandle) -> None:
+        if not handle.supports_rollback:
+            pytest.skip("this backend runs without a transaction: rollback cannot undo writes")
         async with handle.open_ctx() as ctx:
             await handle.backend.role_store(ctx).add(Role(name="base"))
             await handle.backend.commit(ctx)
@@ -390,6 +486,8 @@ class BackendContract:
 
     async def test_router_invalid_update_is_all_or_nothing(self, app_env: AppEnv) -> None:
         env = app_env
+        if not env.handle.supports_rollback:
+            pytest.skip("this backend runs without a transaction: rollback cannot undo writes")
         resp = await env.client.put(
             f"{API}/permissions",
             params={"provider_name": "U", "provider_key": "bob"},

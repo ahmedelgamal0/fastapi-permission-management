@@ -271,9 +271,9 @@ def get_permissions_router(role_source: RoleSource = "principal") -> APIRouter:
             raise HTTPException(status.HTTP_409_CONFLICT, "Static roles cannot be deleted.")
         keys = {(ROLE_PROVIDER, role.name)}
         try:
-            await module.create_role_store(session).delete(role.id)
-            # Drop its grants and member assignments so a role later created with the same
-            # name starts empty and nobody inherits it.
+            # Grants and members go first, the role last: on a backend without transactions a
+            # failure midway then cannot leave users pointing at a deleted role. Dropping them
+            # also means a role later created with the same name starts empty.
             manager = module.create_manager(session)
             for info in await manager.get_all(ROLE_PROVIDER, role.name, tenant_id):
                 if info.is_granted:
@@ -281,6 +281,7 @@ def get_permissions_router(role_source: RoleSource = "principal") -> APIRouter:
             await module.create_user_role_store(session).remove_role_from_all_users(
                 role.name, tenant_id
             )
+            await module.create_role_store(session).delete(role.id)
         except BaseException:
             await _rollback(session, module, keys, tenant_id)
             raise

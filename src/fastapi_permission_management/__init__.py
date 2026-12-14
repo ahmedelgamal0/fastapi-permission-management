@@ -64,6 +64,7 @@ from fastapi_permission_management.value_providers import (
 )
 
 if TYPE_CHECKING:
+    from fastapi_permission_management.stores.beanie import BeanieBackend
     from fastapi_permission_management.stores.sqlalchemy import SqlAlchemyBackend
 
 
@@ -74,6 +75,10 @@ def __getattr__(name: str) -> Any:
         from fastapi_permission_management.stores.sqlalchemy import SqlAlchemyBackend
 
         return SqlAlchemyBackend
+    if name == "BeanieBackend":
+        from fastapi_permission_management.stores.beanie import BeanieBackend
+
+        return BeanieBackend
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
@@ -83,6 +88,7 @@ except PackageNotFoundError:  # pragma: no cover - running from a source tree wi
     __version__ = "0.0.0"
 
 __all__ = [
+    "BeanieBackend",
     "ClientPermissionValueProvider",
     "CurrentPrincipal",
     "DuplicatePermissionError",

@@ -1,0 +1,123 @@
+# MongoDB with Beanie
+
+An optional backend that stores roles, user-role assignments and grants in MongoDB through
+[Beanie](https://beanie-odm.dev/), the async ODM for FastAPI. It pairs with fastapi-users'
+Beanie adapter ("fastapi-users + MongoDB + permissions").
+
+```bash
+pip install "fastapi-permission-management[beanie]"
+```
+
+The core never imports Beanie: `fastapi_permission_management.BeanieBackend` is loaded lazily and
+raises `ImportError` if the extra is missing. See
+[`examples/12_beanie_mongodb.py`](https://github.com/ahmedelgamal0/fastapi-permission-management/blob/main/examples/12_beanie_mongodb.py).
+
+## Setup: `init_beanie` and indexes
+
+Add the package's documents to the ones you already pass to `init_beanie`:
+
+```python
+from beanie import init_beanie
+from pymongo import AsyncMongoClient
+
+from fastapi_permission_management import setup_permissions
+from fastapi_permission_management.stores.beanie import BeanieBackend, document_models
+
+client = AsyncMongoClient("mongodb://localhost:27017")
+
+
+@asynccontextmanager
+async def lifespan(app):
+    await init_beanie(database=client["app"], document_models=[Article, *document_models()])
+    yield
+
+
+perms = setup_permissions(
+    app, providers=[...], principal_dependency=current_principal, backend=BeanieBackend()
+)
+```
+
+`init_beanie` creates the indexes. Collections and unique indexes:
+
+| Collection | Document | Unique index |
+|---|---|---|
+| `perm_roles` | `RoleDocument` | `(name, tenant_id)` |
+| `perm_user_roles` | `UserRoleDocument` | `(user_id, role_name, tenant_id)` |
+| `perm_grants` | `PermissionGrantDocument` | `(name, provider_name, provider_key, tenant_id)` |
+
+In MongoDB `null` is a value in a unique index, so `tenant_id=None` (the host) is unique natively
+and isolated from every tenant. Do not pass `skip_indexes=True`: the uniqueness (and the
+idempotent grants) rely on these indexes.
+
+Role ids are the Mongo `ObjectId`, exposed as a 24-character hex `str`. A `Role.id` that is not an
+`ObjectId` (such as the uuid a new `Role` gets by default) is ignored on `add`: the store returns
+the role with the id MongoDB assigned.
+
+## Transactions: two modes
+
+Multi-document transactions need a **replica set** (or mongos). The backend's context (`ctx`) is a
+MongoDB client session, or `None`.
+
+**With a transaction (replica set).** Use `transaction_session` as the `session_dependency`. Each
+request gets a session with a transaction open; the router's `PUT /permissions` and role
+rename/delete are atomic.
+
+```python
+from fastapi_permission_management.stores.beanie import transaction_session
+
+
+async def get_session():
+    async with transaction_session(client) as session:
+        yield session
+
+
+perms = setup_permissions(
+    app,
+    providers=[...],
+    principal_dependency=current_principal,
+    backend=BeanieBackend(),
+    session_dependency=get_session,
+)
+```
+
+`commit` commits and opens a fresh transaction; `rollback` aborts and opens a fresh one;
+anything uncommitted when the request ends is aborted. Writes in your own routes join the
+transaction only if you pass `session=session` to Beanie calls.
+
+**Without a transaction (standalone server).** Omit `session_dependency`. Every write is applied
+immediately, `commit` does nothing and **`rollback` cannot undo anything**. The weaker guarantee:
+a failure in the middle of a multi-step request leaves the earlier steps applied. To keep that
+safe the router orders writes so a role's members are never left pointing at a role that no
+longer exists:
+
+- **Delete a role:** its grants and members are removed first, the role last. A failure leaves a
+  role with fewer members, never members of a deleted role.
+- **Rename a role:** the role is renamed first (name clashes are rejected before anything else
+  moves), then grants and members. A failure there can leave members and grants on the old name
+  while the role carries the new one; re-sending the same `PUT` repairs it. If that matters to
+  you, use a replica set.
+- **A duplicate-key race** (two concurrent inserts) is answered with `False` (grants) or
+  `ValueError` (roles, a `409`). Inside a transaction MongoDB aborts the transaction on a
+  duplicate-key error, so the request fails and nothing is applied.
+
+## fastapi-users
+
+`PermissionsUserManagerMixin` works with `BeanieUserDatabase`: the Beanie backend needs no
+SQLAlchemy session (`requires_session = False`), so set `permissions_module = perms` on the
+manager and nothing else. The mixin's hooks use the non-transactional mode.
+
+```python
+class UserManager(
+    PermissionsUserManagerMixin, ObjectIDIDMixin, BaseUserManager[User, PydanticObjectId]
+):
+    permissions_module = perms
+```
+
+## Testing
+
+`tests/backend_conformance.py` runs the whole backend contract against `beanie` (no transaction)
+and `beanie-transactions`. Set `MONGODB_URL` to a replica set to run both for real (CI does:
+`mongodb://localhost:27017/?replicaSet=rs0&directConnection=true`). Without it the transactional
+runs are skipped with a reason, and the plain run uses `mongomock-motor` when Beanie 1.x is
+installed (Beanie 2 uses the PyMongo async driver, which mongomock does not support, so it is
+skipped too). The two rollback tests are skipped for the no-transaction mode, by design.

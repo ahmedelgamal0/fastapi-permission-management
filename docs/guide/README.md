@@ -16,3 +16,4 @@ for the 2-minute quick start; the design is in
 - [Caching](caching.md)
 - [fastapi-users](fastapi-users.md)
 - [SQLModel](sqlmodel.md)
+- [MongoDB with Beanie](beanie-mongodb.md)
