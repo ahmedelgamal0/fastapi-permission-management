@@ -1,14 +1,16 @@
-"""The examples import, start (lifespan) and their main flows work end to end."""
+"""The examples import, start (lifespan) and their documented "Try it" flows work end to end."""
 
 from __future__ import annotations
 
 import hashlib
 import hmac
+import importlib
 import importlib.util
 import json
 import sys
 import time
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import ModuleType
 
@@ -19,9 +21,11 @@ from fastapi.testclient import TestClient
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 API = "/api/permission-management"
+ALL_EXAMPLES = sorted(p.stem for p in EXAMPLES.glob("[0-9][0-9]_*.py"))
 
 
 def load_example(name: str) -> ModuleType:
+    """Load a fresh copy of ``examples/<name>.py`` (module names start with a digit)."""
     spec = importlib.util.spec_from_file_location(f"examples_{name}", EXAMPLES / f"{name}.py")
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -30,74 +34,25 @@ def load_example(name: str) -> ModuleType:
     return module
 
 
-@pytest.fixture
-async def basic(tmp_path: Path) -> AsyncIterator[httpx.AsyncClient]:
-    app: FastAPI = load_example("basic_app").create_app(f"sqlite+aiosqlite:///{tmp_path}/b.db")
+@asynccontextmanager
+async def running(name: str) -> AsyncIterator[httpx.AsyncClient]:
+    """Serve a fresh copy of an example in-process, lifespan included."""
+    app: FastAPI = load_example(name).app
     async with app.router.lifespan_context(app):  # startup: tables, seed, route scan
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
             yield client
 
 
-def as_(user: str, tenant: str | None = None) -> dict[str, str]:
-    return {"x-user": user, **({"x-tenant": tenant} if tenant else {})}
+def hdr(
+    user: str | None = None, roles: str | None = None, tenant: str | None = None
+) -> dict[str, str]:
+    values = {"x-user": user, "x-roles": roles, "x-tenant": tenant}
+    return {k: v for k, v in values.items() if v is not None}
 
 
-async def test_basic_app_flows(basic: httpx.AsyncClient) -> None:
-    assert (await basic.get("/books")).status_code == 401
-    assert (await basic.get("/books", headers=as_("alice"))).status_code == 403
-    # the seeded admin holds everything
-    assert (await basic.post("/books?title=Dune", headers=as_("admin"))).status_code == 201
-    assert (await basic.get("/books", headers=as_("admin"))).json() == ["Dune"]
-
-    # grant alice the parent only: the child stays denied
-    put = await basic.put(
-        f"{API}/permissions",
-        params={"provider_name": "U", "provider_key": "alice"},
-        json=[{"name": "Library.Books", "is_granted": True}],
-        headers=as_("admin"),
-    )
-    assert put.status_code == 204
-    assert (await basic.get("/books", headers=as_("alice"))).status_code == 200
-    assert (await basic.post("/books?title=X", headers=as_("alice"))).status_code == 403
-
-    # revoke: 403 again (cache invalidated)
-    await basic.put(
-        f"{API}/permissions",
-        params={"provider_name": "U", "provider_key": "alice"},
-        json=[{"name": "Library.Books", "is_granted": False}],
-        headers=as_("admin"),
-    )
-    assert (await basic.get("/books", headers=as_("alice"))).status_code == 403
-
-
-async def test_basic_app_host_only_permission_denied_in_tenant(basic: httpx.AsyncClient) -> None:
-    assert (await basic.delete("/books/Dune", headers=as_("admin"))).status_code == 204
-    # a tenant admin cannot be granted (or hold) the host-only permission
-    resp = await basic.put(
-        f"{API}/permissions",
-        params={"provider_name": "U", "provider_key": "bob"},
-        json=[{"name": "Library.Books.Delete", "is_granted": True}],
-        headers={**as_("admin"), "x-tenant": "t1"},
-    )
-    assert resp.status_code == 403  # "admin" has no grants inside tenant t1
-    assert (await basic.delete("/books/Dune", headers=as_("admin", "t1"))).status_code == 403
-
-
-async def test_basic_app_role_management(basic: httpx.AsyncClient) -> None:
-    roles = (await basic.get(f"{API}/roles", headers=as_("admin"))).json()
-    admin = next(r for r in roles if r["name"] == "admin")
-    assert admin["is_static"] is True
-    assert (
-        await basic.delete(f"{API}/roles/{admin['id']}", headers=as_("admin"))
-    ).status_code == 409
-
-
-def test_basic_app_starts(tmp_path: Path) -> None:
-    app = load_example("basic_app").create_app(f"sqlite+aiosqlite:///{tmp_path}/s.db")
-    with TestClient(app) as client:
-        assert client.get("/books").status_code == 401
-        assert client.get("/docs").status_code == 200
+def grant_body(name: str, granted: bool = True) -> dict[str, object]:
+    return {"json": [{"name": name, "is_granted": granted}]}
 
 
 @pytest.fixture(autouse=True)
@@ -105,20 +60,88 @@ def jwt_secret(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("JWT_SECRET", "test-secret")
 
 
-def test_default_app_object_importable() -> None:
-    assert isinstance(load_example("basic_app").app, FastAPI)
-    assert isinstance(load_example("existing_app_jwt").app, FastAPI)
+def test_gallery_has_the_seven_examples() -> None:
+    assert len(ALL_EXAMPLES) == 7
 
 
-def test_jwt_app_starts_and_checks_role_claims(tmp_path: Path) -> None:
-    module = load_example("existing_app_jwt")
-    app = module.create_app(f"sqlite+aiosqlite:///{tmp_path}/j.db")
+@pytest.mark.parametrize("name", ALL_EXAMPLES)
+def test_example_documents_how_to_run_and_try_it(name: str) -> None:
+    doc = load_example(name).__doc__ or ""
+    assert f"uvicorn examples.{name}:app" in doc
+    assert "Try it" in doc
+    assert 3 <= doc.count("curl ") <= 8
+    assert len((EXAMPLES / f"{name}.py").read_text().splitlines()) <= 165
+
+
+@pytest.mark.parametrize("name", ALL_EXAMPLES)
+def test_example_importable_by_module_path_for_uvicorn(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.syspath_prepend(str(EXAMPLES.parent))
+    module = importlib.import_module(f"examples.{name}")
+    assert isinstance(module.app, FastAPI)
+
+
+async def test_01_minimal() -> None:
+    async with running("01_minimal") as c:
+        assert (await c.get("/reports")).status_code == 401
+        assert (await c.get("/reports", headers=hdr(roles="viewer"))).status_code == 403
+        assert (await c.get("/reports", headers=hdr(roles="admin"))).status_code == 200
+
+
+async def test_02_bookstore_flows() -> None:
+    async with running("02_bookstore") as c:
+        admin = hdr("admin")
+        assert (await c.get("/books")).status_code == 401
+        assert (await c.get("/books", headers=hdr("alice"))).status_code == 403
+        # the seeded admin holds everything
+        assert (await c.post("/books?title=Dune", headers=admin)).status_code == 201
+        assert (await c.get("/books", headers=admin)).json() == ["Dune"]
+        assert (await c.get(f"{API}/roles", headers=admin)).status_code == 200
+
+        # grant alice the parent only: the child stays denied
+        url = f"{API}/permissions"
+        params = {"provider_name": "U", "provider_key": "alice"}
+        put = await c.put(url, params=params, headers=admin, **grant_body("BookStore.Books"))
+        assert put.status_code == 204
+        assert (await c.get("/books", headers=hdr("alice"))).status_code == 200
+        assert (await c.post("/books?title=X", headers=hdr("alice"))).status_code == 403
+
+        # revoke: 403 again (cache invalidated)
+        await c.put(url, params=params, headers=admin, **grant_body("BookStore.Books", False))
+        assert (await c.get("/books", headers=hdr("alice"))).status_code == 403
+
+
+async def test_02_bookstore_host_only_permission_denied_in_tenant() -> None:
+    async with running("02_bookstore") as c:
+        assert (await c.delete("/books/Dune", headers=hdr("admin"))).status_code == 204
+        # "admin" holds no roles inside tenant t1
+        assert (await c.delete("/books/Dune", headers=hdr("admin", tenant="t1"))).status_code == 403
+
+
+async def test_02_bookstore_role_management() -> None:
+    async with running("02_bookstore") as c:
+        roles = (await c.get(f"{API}/roles", headers=hdr("admin"))).json()
+        admin = next(r for r in roles if r["name"] == "admin")
+        assert admin["is_static"] is True
+        resp = await c.delete(f"{API}/roles/{admin['id']}", headers=hdr("admin"))
+        assert resp.status_code == 409
+
+
+def test_02_bookstore_starts_and_serves_docs() -> None:
+    with TestClient(load_example("02_bookstore").app) as client:
+        assert client.get("/books").status_code == 401
+        assert client.get("/docs").status_code == 200
+
+
+def test_03_jwt_app_starts_and_checks_role_claims() -> None:
+    module = load_example("03_existing_app_jwt")
 
     def bearer(roles: list[str]) -> dict[str, str]:
         claims = {"sub": "u1", "roles": roles, "exp": time.time() + 60}
         return {"authorization": "Bearer " + module.create_token(claims)}
 
-    with TestClient(app) as client:
+    with TestClient(module.app) as client:
         assert client.get("/reports").status_code == 401
         assert client.get("/reports", headers=bearer(["viewer"])).status_code == 403
         assert client.get("/reports", headers=bearer(["admin"])).status_code == 200
@@ -127,15 +150,14 @@ def test_jwt_app_starts_and_checks_role_claims(tmp_path: Path) -> None:
         assert client.get("/reports", headers=bad).status_code == 401
 
 
-def test_jwt_app_rejects_expired_missing_exp_and_wrong_alg(tmp_path: Path) -> None:
-    module = load_example("existing_app_jwt")
-    app = module.create_app(f"sqlite+aiosqlite:///{tmp_path}/e.db")
+def test_03_jwt_app_rejects_expired_missing_exp_and_wrong_alg() -> None:
+    module = load_example("03_existing_app_jwt")
 
     def call(token: str) -> int:
         return client.get("/reports", headers={"authorization": f"Bearer {token}"}).status_code
 
     base = {"sub": "u1", "roles": ["admin"]}
-    with TestClient(app) as client:
+    with TestClient(module.app) as client:
         assert call(module.create_token({**base, "exp": time.time() + 60})) == 200
         assert call(module.create_token({**base, "exp": time.time() - 1})) == 401
         assert call(module.create_token(base)) == 401  # no exp
@@ -146,14 +168,82 @@ def test_jwt_app_rejects_expired_missing_exp_and_wrong_alg(tmp_path: Path) -> No
         assert call(f"{head}.{body}.{module._b64(sig)}") == 401
 
 
-def test_jwt_app_requires_secret(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    module = load_example("existing_app_jwt")
+def test_03_jwt_app_requires_secret(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    module = load_example("03_existing_app_jwt")
     monkeypatch.delenv("JWT_SECRET")
     with pytest.raises(RuntimeError, match="JWT_SECRET"):
         module.create_app(f"sqlite+aiosqlite:///{tmp_path}/n.db")
     monkeypatch.setenv("JWT_SECRET", "")
     with pytest.raises(RuntimeError, match="JWT_SECRET"):
         module.create_app(f"sqlite+aiosqlite:///{tmp_path}/n.db")
+
+
+async def test_04_multi_tenant() -> None:
+    async with running("04_multi_tenant") as c:
+        root = hdr("root", "admin")
+        ann = hdr("ann", "admin", "acme")
+        assert (await c.get("/platform", headers=root)).status_code == 200
+        assert (await c.get("/platform", headers=ann)).status_code == 403
+        assert (await c.get("/reports", headers=ann)).status_code == 200
+        assert (await c.get("/reports", headers=root)).status_code == 403
+
+        acme, globex = hdr("e", "editor", "acme"), hdr("e", "editor", "globex")
+        assert (await c.get("/articles", headers=acme)).status_code == 403
+        put = await c.put(
+            f"{API}/permissions",
+            params={"provider_name": "R", "provider_key": "editor"},
+            headers=ann,
+            **grant_body("Content.Articles"),
+        )
+        assert put.status_code == 204
+        assert (await c.get("/articles", headers=acme)).status_code == 200
+        assert (await c.get("/articles", headers=globex)).status_code == 403
+        assert (await c.get("/articles", headers=hdr("e", "editor"))).status_code == 403  # host
+
+
+async def test_05_user_grants() -> None:
+    async with running("05_user_grants") as c:
+        alice, boss = hdr("alice", "reader"), hdr("boss", "admin")
+        url = f"{API}/permissions"
+        params = {"provider_name": "U", "provider_key": "alice"}
+        assert (await c.get("/notes", headers=alice)).status_code == 200  # role grant
+        assert (await c.post("/notes?text=hi", headers=alice)).status_code == 403
+        grant = await c.put(url, params=params, headers=boss, **grant_body("Notes.Write"))
+        assert grant.status_code == 204
+        assert (await c.post("/notes?text=hi", headers=alice)).status_code == 201
+        revoke = await c.put(url, params=params, headers=boss, **grant_body("Notes.Write", False))
+        assert revoke.status_code == 204
+        assert (await c.post("/notes?text=hi", headers=alice)).status_code == 403
+        assert (await c.get("/notes", headers=alice)).status_code == 200  # role grant remains
+
+
+async def test_06_ui_flags() -> None:
+    async with running("06_ui_flags") as c:
+        assert (await c.get("/me/permissions")).status_code == 401
+        reader = (await c.get("/me/permissions", headers=hdr("rita", "reader"))).json()
+        assert reader == {
+            "BookStore.Books": True,
+            "BookStore.Books.Create": False,
+            "BookStore.Books.Delete": False,
+        }
+        lee = (await c.get("/me/permissions", headers=hdr("lee", "librarian"))).json()
+        assert lee["BookStore.Books.Create"] is True and lee["BookStore.Books.Delete"] is False
+        assert (await c.get("/books", headers=hdr("rita", "reader"))).json() == {"books": ["Dune"]}
+        assert "admin_notes" in (await c.get("/books", headers=hdr("root", "admin"))).json()
+
+
+async def test_07_decorators_and_any() -> None:
+    async with running("07_decorators_and_any") as c:
+        editor, admin = hdr("e", "editor"), hdr("a", "admin")
+        assert (await c.post("/posts")).status_code == 401
+        assert (await c.post("/posts", headers=editor)).status_code == 201
+        assert (await c.post("/posts/publish", headers=editor)).status_code == 403
+        assert (await c.post("/posts/publish", headers=admin)).status_code == 200
+        assert (await c.get("/moderation", headers=hdr("m", "moderator"))).status_code == 200
+        assert (await c.get("/moderation", headers=hdr("v", "viewer"))).status_code == 403
+        dash = await c.get("/dashboard", headers=hdr("m", "moderator"))
+        assert dash.json() == {"hello": "m"}
+        assert (await c.get("/dashboard", headers=hdr("v", "viewer"))).status_code == 403
 
 
 def readme_quickstart() -> str:
@@ -172,7 +262,7 @@ async def test_readme_quickstart_runs(tmp_path: Path, monkeypatch: pytest.Monkey
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
             assert (await client.get("/books")).status_code == 401
-            assert (await client.get("/books", headers=as_("alice"))).status_code == 403
-            assert (await client.get("/books", headers=as_("admin"))).status_code == 200
-            assert (await client.post("/books?title=x", headers=as_("admin"))).status_code == 200
+            assert (await client.get("/books", headers=hdr("alice"))).status_code == 403
+            assert (await client.get("/books", headers=hdr("admin"))).status_code == 200
+            assert (await client.post("/books?title=x", headers=hdr("admin"))).status_code == 200
     await namespace["engine"].dispose()  # type: ignore[attr-defined]

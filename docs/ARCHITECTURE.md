@@ -62,8 +62,9 @@ fastapi-permission-management/
     exceptions.py           # PermissionNotDefinedError, AuthorizationError mapped to 403
   tests/
   examples/
-    basic_app.py            # new-app example
-    existing_app_jwt.py     # drop-in example for an app with existing JWT auth
+    01_minimal.py ... 07_decorators_and_any.py   # numbered gallery, see examples/README.md
+    02_bookstore.py         # new-app example
+    03_existing_app_jwt.py  # drop-in example for an app with existing JWT auth
 ```
 
 ## Core design
@@ -125,6 +126,6 @@ Models use a separate `MetaData`, which can also be merged into the app's `Base.
 
 ## Verification
 - `pytest` with SQLite (aiosqlite) for the store tests, plus in-memory tests for the checker logic.
-- Integration tests use `httpx.AsyncClient` against `examples/basic_app.py`. They check that a user without a grant gets 403, that granting through the management API returns 200, that revoking returns 403 again (proving the cache was invalidated), that a child is denied while its parent is not granted, and that a host-only permission is denied inside a tenant.
-- Run `uvicorn examples.basic_app:app` and use `/docs` to call the management endpoints manually.
+- Integration tests use `httpx.AsyncClient` against the examples (`examples/02_bookstore.py` and the rest of the gallery, loaded with `importlib`). They check that a user without a grant gets 403, that granting through the management API returns 200, that revoking returns 403 again (proving the cache was invalidated), that a child is denied while its parent is not granted, and that a host-only permission is denied inside a tenant.
+- Run `uvicorn examples.02_bookstore:app` and use `/docs` to call the management endpoints manually.
 - `ruff check` and `mypy --strict src/` pass.

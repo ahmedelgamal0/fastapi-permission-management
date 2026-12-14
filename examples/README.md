@@ -1,0 +1,30 @@
+# Examples
+
+Each example is one self-contained file that teaches one idea. Its module docstring says what
+it shows, how to run it and a **Try it** block of `curl` commands with the expected status codes.
+Every example is exercised by `tests/test_examples.py`, so none of them rots.
+
+Run any of them from the repo root (module names start with a digit, so use uvicorn's
+`module:app` form; `import` statements cannot name them):
+
+```bash
+uv sync --all-extras
+uv run uvicorn examples.01_minimal:app --reload
+```
+
+| File | What it shows | Run |
+|---|---|---|
+| [`01_minimal.py`](01_minimal.py) | The smallest app: one permission, roles from the principal, one protected route | `uvicorn examples.01_minimal:app --reload` |
+| [`02_bookstore.py`](02_bookstore.py) | A permission tree, roles in the DB, a seeded admin, the management API and a cache | `uvicorn examples.02_bookstore:app --reload` |
+| [`03_existing_app_jwt.py`](03_existing_app_jwt.py) | Dropping permissions into an app that already uses JWTs (needs `JWT_SECRET`) | `JWT_SECRET=change-me uvicorn examples.03_existing_app_jwt:app --reload` |
+| [`04_multi_tenant.py`](04_multi_tenant.py) | Host vs tenants: HOST-only and TENANT-only permissions, per-tenant isolation | `uvicorn examples.04_multi_tenant:app --reload` |
+| [`05_user_grants.py`](05_user_grants.py) | Granting to one user (provider `U`) on top of role grants, and revoking | `uvicorn examples.05_user_grants:app --reload` |
+| [`06_ui_flags.py`](06_ui_flags.py) | `GET /me/permissions` flags for a frontend, and checks inside a route | `uvicorn examples.06_ui_flags:app --reload` |
+| [`07_decorators_and_any.py`](07_decorators_and_any.py) | `@permission_required`, `require_any_permission`, `require_all=False`, the returned principal | `uvicorn examples.07_decorators_and_any:app --reload` |
+| `08_fastapi_users.py` | _Coming in a later issue._ | |
+
+> **Header auth is for demos only.** The examples trust `X-User`, `X-Roles` and `X-Tenant`
+> headers so they stay self-contained. Anyone can send those headers; never ship that. Replace
+> `current_principal` with your real authentication (see `03_existing_app_jwt.py`).
+
+The examples use in-memory SQLite (`aiosqlite` with `StaticPool`), so data resets on restart.

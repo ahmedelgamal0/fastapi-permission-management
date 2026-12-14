@@ -1,14 +1,23 @@
-"""Drop-in for an app that already authenticates with JWTs and keeps roles in the token.
+"""Shows drop-in permissions for an app that already authenticates with JWTs carrying roles.
 
-Roles come from the token's ``roles`` claim (``role_source="principal"``); the package only
-stores which permissions each role holds. The app keeps its own ``get_current_user`` and
-``get_db``, and permissions are wired in with one ``setup_permissions`` call.
+Run:  JWT_SECRET=change-me uvicorn examples.03_existing_app_jwt:app --reload
+
+Roles come from the token's ``roles`` claim (``role_source="principal"``).
 
 .. warning::
    DEMO ONLY. The hand-rolled HS256 helpers below exist only so the example runs without an
    extra dependency. Do NOT copy them into a real app: use your existing authentication, or a
    maintained library such as PyJWT. ``JWT_SECRET`` must be set in the environment; the app
    refuses to start without it.
+
+Try it (TOKEN is signed with roles ["admin"]; with roles ["viewer"] you would get 403):
+  TOKEN=$(JWT_SECRET=change-me python -c "import importlib,time; \
+m=importlib.import_module('examples.03_existing_app_jwt'); \
+print(m.create_token({'sub':'u1','roles':['admin'],'exp':time.time()+600}))")
+  curl -i localhost:8000/reports                                             # 401 no token
+  curl -i -H "Authorization: Bearer bad.token.here" localhost:8000/reports   # 401 invalid
+  curl -i -H "Authorization: Bearer $TOKEN" localhost:8000/reports           # 200
+  curl -i -H "Authorization: Bearer $TOKEN" localhost:8000/reports/export    # 200
 """
 
 from __future__ import annotations
