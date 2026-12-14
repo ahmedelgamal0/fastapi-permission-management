@@ -58,10 +58,11 @@ def grant_body(name: str, granted: bool = True) -> dict[str, object]:
 @pytest.fixture(autouse=True)
 def jwt_secret(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("JWT_SECRET", "test-secret")
+    monkeypatch.setenv("ADMIN_PASSWORD", "admin-password-123")
 
 
-def test_gallery_has_the_seven_examples() -> None:
-    assert len(ALL_EXAMPLES) == 7
+def test_gallery_has_the_eight_examples() -> None:
+    assert len(ALL_EXAMPLES) == 8
 
 
 @pytest.mark.parametrize("name", ALL_EXAMPLES)
@@ -244,6 +245,44 @@ async def test_07_decorators_and_any() -> None:
         dash = await c.get("/dashboard", headers=hdr("m", "moderator"))
         assert dash.json() == {"hello": "m"}
         assert (await c.get("/dashboard", headers=hdr("v", "viewer"))).status_code == 403
+
+
+async def test_08_fastapi_users_register_login_403_grant_200() -> None:
+    async with running("08_fastapi_users") as c:
+        body = {"email": "alice@example.com", "password": "alice-pw-123"}
+        assert (await c.get("/reports")).status_code == 401
+
+        registered = await c.post("/auth/register", json=body)
+        assert registered.status_code == 201
+        alice_id = registered.json()["id"]
+        form = {"username": body["email"], "password": body["password"]}
+        login = await c.post("/auth/jwt/login", data=form)
+        alice = {"authorization": f"Bearer {login.json()['access_token']}"}
+        assert (await c.get("/reports", headers=alice)).status_code == 403
+
+        admin_form = {"username": "admin@example.com", "password": "admin-password-123"}
+        admin_login = await c.post("/auth/jwt/login", data=admin_form)
+        admin = {"authorization": f"Bearer {admin_login.json()['access_token']}"}
+        assert (await c.get("/reports", headers=admin)).status_code == 200  # superuser -> admin
+
+        put = await c.put(
+            f"{API}/users/{alice_id}/roles", headers=admin, json={"roles": ["reader"]}
+        )
+        assert put.status_code == 200
+        assert (await c.get("/reports", headers=alice)).status_code == 200
+
+
+def test_08_requires_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("JWT_SECRET")
+    with pytest.raises(RuntimeError, match="JWT_SECRET"):
+        load_example("08_fastapi_users")
+
+
+async def test_08_requires_admin_password(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ADMIN_PASSWORD")
+    with pytest.raises(RuntimeError, match="ADMIN_PASSWORD"):
+        async with running("08_fastapi_users"):
+            pass
 
 
 def readme_quickstart() -> str:
