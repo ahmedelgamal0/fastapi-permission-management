@@ -35,16 +35,19 @@ async def reports() -> dict[str, str]:
 ## Install
 
 ```bash
-pip install fastapi-permission-management
+pip install "fastapi-permission-management[sqlalchemy]"      # SQL backend (the default)
+pip install fastapi-permission-management                    # core only (still installs SQLAlchemy until 1.0)
 pip install "fastapi-permission-management[redis]"           # optional Redis cache
 pip install "fastapi-permission-management[fastapi-users]"   # optional fastapi-users integration
 ```
 
 You also need an async SQLAlchemy driver (for example `aiosqlite` or `asyncpg`). Python 3.10+.
 
+**Upgrading to 1.0:** SQLAlchemy will become an optional extra. Today a plain `pip install` still pulls it in, but from 1.0 SQL users must install `fastapi-permission-management[sqlalchemy]`. Do it now to be ready; see [Storage backends](https://github.com/ahmedelgamal0/fastapi-permission-management/blob/main/docs/guide/storage-backends.md#upgrading-to-10).
+
 ## Quick start
 
-A complete app on SQLite. Save it as `main.py`, run `pip install fastapi-permission-management aiosqlite uvicorn`, then `uvicorn main:app`.
+A complete app on SQLite. Save it as `main.py`, run `pip install "fastapi-permission-management[sqlalchemy]" aiosqlite uvicorn`, then `uvicorn main:app`.
 
 ```python
 from collections.abc import AsyncIterator

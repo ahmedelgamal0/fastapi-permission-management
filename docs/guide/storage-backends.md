@@ -98,9 +98,18 @@ BACKENDS["mine"] = _my_backend
 visible and rolled-back data is gone. `uv run pytest tests/test_backend_conformance.py` must
 pass.
 
-## Is SQLAlchemy still a core dependency?
+## Upgrading to 1.0
 
-Yes, for now: moving it to a `[sqlalchemy]` extra changes `pip install` for every existing
-user. SQLAlchemy is already confined to `stores/sqlalchemy/`; the remaining work for an extra
-is making the package-level `SqlAlchemyBackend` export lazy. Proposal: do it in 1.0, or add the
-extra now and keep it a core dependency through a deprecation window.
+SQLAlchemy is becoming an optional extra, so users of other backends (Beanie, Tortoise, Piccolo) don't have to install it.
+
+**Now (0.3.x), nothing breaks.** There is a new `[sqlalchemy]` extra, but SQLAlchemy is still a core dependency, so a plain `pip install fastapi-permission-management` keeps working. `import fastapi_permission_management` no longer imports `sqlalchemy`: `fastapi_permission_management.SqlAlchemyBackend` is loaded lazily. `SqlAlchemyBackend` is still the default backend.
+
+**What to do:** if you use the SQL backend, change your install to
+
+```bash
+pip install "fastapi-permission-management[sqlalchemy]"
+```
+
+**In 1.0.0 (breaking):** `sqlalchemy` leaves the core dependencies. Using `SqlAlchemyBackend` (explicitly or as the default) without SQLAlchemy installed raises an `ImportError` naming the extra.
+
+**Why no runtime warning?** pip does not record which extras were requested in the installed metadata, so the package cannot tell `pip install pkg[sqlalchemy]` from `pip install pkg`. A warning would fire for people who already did the right thing, so the notice lives in the docs and release notes instead.
