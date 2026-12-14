@@ -40,6 +40,7 @@ Issues = "https://github.com/ahmedelgamal0/fastapi-permission-management/issues"
 Changelog = "https://github.com/ahmedelgamal0/fastapi-permission-management/releases"
 
 [project.optional-dependencies]
+sqlalchemy = ["sqlalchemy[asyncio]>=2.0"]
 redis = ["redis>=5"]
 fastapi-users = ["fastapi-users>=13"]
 

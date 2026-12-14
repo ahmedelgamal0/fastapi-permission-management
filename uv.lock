@@ -859,6 +859,9 @@ redis = [
     { name = "redis", version = "8.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "redis", version = "8.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
 ]
+sqlalchemy = [
+    { name = "sqlalchemy", extra = ["asyncio"] },
+]
 
 [package.dev-dependencies]
 dev = [
@@ -881,8 +884,9 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.5" },
     { name = "redis", marker = "extra == 'redis'", specifier = ">=5" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0" },
+    { name = "sqlalchemy", extras = ["asyncio"], marker = "extra == 'sqlalchemy'", specifier = ">=2.0" },
 ]
-provides-extras = ["fastapi-users", "redis"]
+provides-extras = ["fastapi-users", "redis", "sqlalchemy"]
 
 [package.metadata.requires-dev]
 dev = [

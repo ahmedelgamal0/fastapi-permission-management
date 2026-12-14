@@ -1,6 +1,7 @@
 """ABP-style roles and permissions for FastAPI."""
 
 from importlib.metadata import PackageNotFoundError, version
+from typing import TYPE_CHECKING, Any
 
 from fastapi_permission_management.api import (
     PermissionManagementPermissionNames,
@@ -54,7 +55,6 @@ from fastapi_permission_management.stores import (
     StorageBackend,
     UserRoleStore,
 )
-from fastapi_permission_management.stores.sqlalchemy import SqlAlchemyBackend
 from fastapi_permission_management.value_providers import (
     ClientPermissionValueProvider,
     PermissionGrantResult,
@@ -62,6 +62,20 @@ from fastapi_permission_management.value_providers import (
     RolePermissionValueProvider,
     UserPermissionValueProvider,
 )
+
+if TYPE_CHECKING:
+    from fastapi_permission_management.stores.sqlalchemy import SqlAlchemyBackend
+
+
+def __getattr__(name: str) -> Any:
+    # Lazy so that importing the package never imports SQLAlchemy (it becomes an optional
+    # extra in 1.0); only touching ``SqlAlchemyBackend`` does.
+    if name == "SqlAlchemyBackend":
+        from fastapi_permission_management.stores.sqlalchemy import SqlAlchemyBackend
+
+        return SqlAlchemyBackend
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 try:
     __version__ = version("fastapi-permission-management")
