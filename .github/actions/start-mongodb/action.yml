@@ -1,0 +1,23 @@
+name: Start MongoDB (single-node replica set)
+description: >
+  Runs mongo:7 as a single-node replica set (so multi-document transactions work) and exports
+  MONGODB_URL for later steps. Service containers can't pass --replSet, hence docker run.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        docker run -d --name mongo -p 27017:27017 mongo:7 --replSet rs0 --bind_ip_all >/dev/null
+        for i in $(seq 1 60); do
+          docker exec mongo mongosh --quiet --eval "db.adminCommand('ping').ok" >/dev/null 2>&1 && break
+          sleep 1
+        done
+        docker exec mongo mongosh --quiet --eval \
+          "rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'localhost:27017'}]})" >/dev/null
+        for i in $(seq 1 30); do
+          [ "$(docker exec mongo mongosh --quiet --eval 'db.hello().isWritablePrimary')" = "true" ] && break
+          sleep 1
+        done
+        test "$(docker exec mongo mongosh --quiet --eval 'db.hello().isWritablePrimary')" = "true"
+        echo "MONGODB_URL=mongodb://localhost:27017/?replicaSet=rs0&directConnection=true" >> "$GITHUB_ENV"
+        echo "MongoDB replica set is primary; MONGODB_URL exported."

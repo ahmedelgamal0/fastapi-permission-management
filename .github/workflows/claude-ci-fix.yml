@@ -43,6 +43,10 @@ jobs:
           gh run view ${{ github.event.workflow_run.id }} --log-failed | tail -n 400 > /tmp/ci-failure.log || true
           wc -l /tmp/ci-failure.log
 
+      # Real MongoDB so the agent's own `uv run pytest` covers the Beanie backend (exports MONGODB_URL).
+      # From main: the checked-out PR branch may predate this action.
+      - uses: ahmedelgamal0/fastapi-permission-management/.github/actions/start-mongodb@main
+        if: steps.budget.outputs.attempts < 3
       - uses: astral-sh/setup-uv@v6
         if: steps.budget.outputs.attempts < 3
       - if: steps.budget.outputs.attempts < 3

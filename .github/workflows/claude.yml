@@ -50,6 +50,8 @@ jobs:
         with:
           fetch-depth: 0
 
+      # Real MongoDB so the agent's own `uv run pytest` covers the Beanie backend (exports MONGODB_URL).
+      - uses: ./.github/actions/start-mongodb
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --all-extras
 
