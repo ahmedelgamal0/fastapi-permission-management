@@ -196,6 +196,65 @@ async def _beanie_transactional_backend() -> AsyncIterator[BackendHandle]:
         yield handle
 
 
+@asynccontextmanager
+async def tortoise_database(
+    modules: list[str] | None = None, db_url: str = "sqlite://:memory:"
+) -> AsyncIterator[None]:
+    """Initialise Tortoise (SQLite in memory by default) with the permission models."""
+    from tortoise import Tortoise
+
+    await Tortoise.init(
+        db_url=db_url,
+        modules={
+            "models": [
+                *(modules or []),
+                "fastapi_permission_management.stores.tortoise.models",
+            ]
+        },
+    )
+    await Tortoise.generate_schemas()
+    try:
+        yield
+    finally:
+        await Tortoise.close_connections()
+
+
+async def _tortoise_handle(transactions: bool) -> AsyncIterator[BackendHandle]:
+    from fastapi_permission_management.stores.tortoise import TortoiseBackend, transaction_session
+
+    async with tortoise_database():
+
+        @asynccontextmanager
+        async def open_ctx() -> AsyncIterator[Any]:
+            if transactions:
+                async with transaction_session() as session:
+                    yield session
+            else:
+                yield None
+
+        async def get_session() -> AsyncIterator[Any]:
+            async with open_ctx() as session:
+                yield session
+
+        yield BackendHandle(
+            TortoiseBackend(), get_session if transactions else None, open_ctx, transactions
+        )
+
+
+@asynccontextmanager
+async def _tortoise_backend() -> AsyncIterator[BackendHandle]:
+    """No transaction: writes apply immediately, rollback cannot undo them."""
+    async for handle in _tortoise_handle(transactions=False):
+        yield handle
+
+
+@asynccontextmanager
+async def _tortoise_transactional_backend() -> AsyncIterator[BackendHandle]:
+    """One ``in_transaction()`` per request."""
+    async for handle in _tortoise_handle(transactions=True):
+        yield handle
+
+
 #: Add a backend here to run the whole contract against it.
 BACKENDS: dict[str, BackendFactory] = {
     "sqlalchemy": _sqlalchemy_backend,
@@ -203,6 +262,8 @@ BACKENDS: dict[str, BackendFactory] = {
     "memory": _in_memory_backend,
     "beanie": _beanie_backend,
     "beanie-transactions": _beanie_transactional_backend,
+    "tortoise": _tortoise_backend,
+    "tortoise-transactions": _tortoise_transactional_backend,
 }
 
 N = PermissionManagementPermissionNames

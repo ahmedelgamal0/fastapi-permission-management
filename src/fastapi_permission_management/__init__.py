@@ -66,6 +66,7 @@ from fastapi_permission_management.value_providers import (
 if TYPE_CHECKING:
     from fastapi_permission_management.stores.beanie import BeanieBackend
     from fastapi_permission_management.stores.sqlalchemy import SqlAlchemyBackend
+    from fastapi_permission_management.stores.tortoise import TortoiseBackend
 
 
 def __getattr__(name: str) -> Any:
@@ -79,6 +80,10 @@ def __getattr__(name: str) -> Any:
         from fastapi_permission_management.stores.beanie import BeanieBackend
 
         return BeanieBackend
+    if name == "TortoiseBackend":
+        from fastapi_permission_management.stores.tortoise import TortoiseBackend
+
+        return TortoiseBackend
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
@@ -127,6 +132,7 @@ __all__ = [
     "SeedResult",
     "SqlAlchemyBackend",
     "StorageBackend",
+    "TortoiseBackend",
     "UserPermissionValueProvider",
     "UserRoleStore",
     "__version__",

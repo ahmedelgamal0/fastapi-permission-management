@@ -75,8 +75,8 @@ def jwt_secret(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ADMIN_PASSWORD", "admin-password-123")
 
 
-def test_gallery_has_the_ten_examples() -> None:
-    assert len(ALL_EXAMPLES) == 10
+def test_gallery_has_the_eleven_examples() -> None:
+    assert len(ALL_EXAMPLES) == 11
 
 
 @pytest.mark.parametrize("name", ALL_EXAMPLES)
@@ -323,6 +323,37 @@ def test_09_sqlmodel_metadata_holds_app_and_permission_tables() -> None:
     load_example("09_sqlmodel")
     tables = set(SQLModel.metadata.tables)
     assert {"hero", "book", "perm_roles", "perm_user_roles", "perm_grants"} <= tables
+
+
+async def test_10_tortoise_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", f"sqlite://{tmp_path / 'example.sqlite3'}")
+    async with running("10_tortoise") as c:
+        admin = hdr("admin")
+        assert (await c.get("/articles")).status_code == 401
+        assert (await c.get("/articles", headers=hdr("alice"))).status_code == 403
+        assert (await c.post("/articles?title=Hello", headers=admin)).status_code == 201
+        assert (await c.get("/articles", headers=admin)).json() == ["Hello"]
+        assert (await c.get(f"{API}/roles", headers=admin)).status_code == 200
+
+        url = f"{API}/permissions"
+        params = {"provider_name": "U", "provider_key": "alice"}
+        put = await c.put(url, params=params, headers=admin, **grant_body("Blog.Articles"))
+        assert put.status_code == 204
+        assert (await c.get("/articles", headers=hdr("alice"))).status_code == 200
+        assert (await c.post("/articles?title=X", headers=hdr("alice"))).status_code == 403
+
+        # The router's PUT is all-or-nothing: an unknown permission fails and changes nothing.
+        bad = await c.put(
+            url,
+            params={"provider_name": "U", "provider_key": "bob"},
+            headers=admin,
+            json=[
+                {"name": "Blog.Articles", "is_granted": True},
+                {"name": "Nope.Unknown", "is_granted": True},
+            ],
+        )
+        assert bad.status_code >= 400
+        assert (await c.get("/articles", headers=hdr("bob"))).status_code == 403
 
 
 class _NoCloseClient:
