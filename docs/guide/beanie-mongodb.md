@@ -92,10 +92,15 @@ longer exists:
 
 - **Delete a role:** its grants and members are removed first, the role last. A failure leaves a
   role with fewer members, never members of a deleted role.
-- **Rename a role:** the role is renamed first (name clashes are rejected before anything else
-  moves), then grants and members. A failure there can leave members and grants on the old name
-  while the role carries the new one; re-sending the same `PUT` repairs it. If that matters to
-  you, use a replica set.
+- **Rename a role:** name clashes are rejected first, then grants (each revoked from the old
+  name before it is granted to the new one) and members move to the new name, and the role
+  document is renamed last. A failure midway leaves the role under its old name with some grants
+  or members already moved. That fails closed: access is lost, never gained, because nothing
+  points at a role that no longer exists and the new name has no role document yet. Check the
+  role's grants and members after a failed rename. If that matters to you, use a replica set.
+- **`PUT /users/{id}/roles` (`set_roles`):** without a session it is delete-then-insert. A
+  failure between the two leaves the user with fewer roles (possibly none), which fails closed.
+  Re-send the request to repair it.
 - **A duplicate-key race** (two concurrent inserts) is answered with `False` (grants) or
   `ValueError` (roles, a `409`). Inside a transaction MongoDB aborts the transaction on a
   duplicate-key error, so the request fails and nothing is applied.

@@ -236,21 +236,30 @@ def get_permissions_router(role_source: RoleSource = "principal") -> APIRouter:
             raise HTTPException(status.HTTP_409_CONFLICT, "Static roles cannot be renamed.")
         role.name, role.is_default, role.is_public = body.name, body.is_default, body.is_public
         keys: set[tuple[str, str]] = set()
+        role_store = module.create_role_store(session)
         try:
-            try:
-                updated = await module.create_role_store(session).update(role)
-            except ValueError as exc:
-                raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
-            if updated.name != old_name:  # grants and assignments are keyed by name: move both
-                keys = {(ROLE_PROVIDER, old_name), (ROLE_PROVIDER, updated.name)}
+            if body.name != old_name:
+                clash = await role_store.get_by_name(body.name, tenant_id)
+                if clash is not None and clash.id != role.id:
+                    raise HTTPException(
+                        status.HTTP_409_CONFLICT, f"Role {body.name!r} already exists."
+                    )
+                # Grants and assignments are keyed by name: move both first and rename the role
+                # last. Without transactions a failure midway then leaves the role under its old
+                # name (fails closed), never members of a name that no role has.
+                keys = {(ROLE_PROVIDER, old_name), (ROLE_PROVIDER, body.name)}
                 manager = module.create_manager(session)
                 for info in await manager.get_all(ROLE_PROVIDER, old_name, tenant_id):
-                    if info.is_granted:
+                    if info.is_granted:  # revoke before grant: a failure loses access, never adds
                         await manager.revoke(info.name, ROLE_PROVIDER, old_name, tenant_id)
-                        await manager.grant(info.name, ROLE_PROVIDER, updated.name, tenant_id)
+                        await manager.grant(info.name, ROLE_PROVIDER, body.name, tenant_id)
                 await module.create_user_role_store(session).rename_role(
-                    old_name, updated.name, tenant_id
+                    old_name, body.name, tenant_id
                 )
+            try:
+                updated = await role_store.update(role)
+            except ValueError as exc:
+                raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
         except BaseException:
             await _rollback(session, module, keys, tenant_id)  # no half-moved state
             raise

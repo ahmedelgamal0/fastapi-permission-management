@@ -409,6 +409,24 @@ class BackendContract:
             assert await store.get_roles("u1", "a") == ["tenant-role"]
             await handle.backend.commit(ctx)
 
+    async def test_rename_role_when_some_users_already_hold_new_name(
+        self, handle: BackendHandle
+    ) -> None:
+        async with handle.open_ctx() as ctx:
+            store = handle.backend.user_role_store(ctx)
+            await store.set_roles("both", None, ["old", "new"])
+            await store.set_roles("only_old", None, ["old", "other"])
+            await store.set_roles("only_new", None, ["new"])
+            await store.set_roles("tenant_user", "a", ["old"])
+            await store.rename_role("old", "new", None)
+            await handle.backend.commit(ctx)
+        async with handle.open_ctx() as ctx:
+            store = handle.backend.user_role_store(ctx)
+            assert sorted(await store.get_roles("both", None)) == ["new"]  # no duplicate row
+            assert sorted(await store.get_roles("only_old", None)) == ["new", "other"]
+            assert await store.get_roles("only_new", None) == ["new"]
+            assert await store.get_roles("tenant_user", "a") == ["old"]  # other tenant untouched
+
     # --------------------------------------------------- commit / rollback
 
     async def test_commit_persists_across_contexts(self, handle: BackendHandle) -> None:
