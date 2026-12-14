@@ -30,9 +30,11 @@ if TYPE_CHECKING:
     from fastapi import Request
     from fastapi_users import FastAPIUsers
 
+    from fastapi_permission_management.setup import PermissionsModule
+    from fastapi_permission_management.stores.backend import StorageBackend
     from fastapi_permission_management.stores.sqlalchemy import SqlAlchemySession
 
-_BACKEND = SqlAlchemyBackend()
+_DEFAULT_BACKEND = SqlAlchemyBackend()
 
 try:
     import fastapi_users as _fastapi_users  # noqa: F401
@@ -100,8 +102,13 @@ class PermissionsUserManagerMixin:
 
     Configuration (class attributes, all optional):
 
+    * ``permissions_module``: the ``PermissionsModule`` returned by ``setup_permissions``. Its
+      backend is used for all store access, so any storage backend works. Backends that need no
+      session (``requires_session = False``, such as ``InMemoryBackend``) get a ``None`` context
+      and ignore the two session settings below. Unset, the SQLAlchemy backend is assumed.
     * ``permissions_tenant_getter``: ``user -> tenant_id`` (default: host).
-    * ``permissions_cache``: invalidated when a user's direct grants are deleted.
+    * ``permissions_cache``: invalidated when a user's direct grants are deleted (default: the
+      module's cache).
     * ``permissions_session_factory``: a zero-argument callable returning a SQLAlchemy session
       (for example an ``async_sessionmaker``). If unset, ``user_db.session`` is used when the user
       database is ``SQLAlchemyUserDatabase``; any other user database requires the factory.
@@ -111,9 +118,21 @@ class PermissionsUserManagerMixin:
     committed the user on; or on its own session from the factory), and rolls back on errors.
     """
 
+    permissions_module: PermissionsModule | None = None
     permissions_tenant_getter: Callable[[Any], str | None] | None = None
     permissions_cache: PermissionCache | None = None
     permissions_session_factory: Callable[[], SqlAlchemySession] | None = None
+
+    def _permissions_backend(self) -> StorageBackend[Any]:
+        module = type(self).permissions_module
+        return module.backend if module is not None else _DEFAULT_BACKEND
+
+    def _permissions_cache(self) -> PermissionCache | None:
+        cache = type(self).permissions_cache
+        if cache is None:
+            module = type(self).permissions_module
+            cache = module.cache if module is not None else None
+        return cache
 
     def _permissions_tenant(self, user: Any) -> str | None:
         # Read through the class: a plain function stored on it must not bind to ``self``.
@@ -121,15 +140,23 @@ class PermissionsUserManagerMixin:
         return getter(user) if getter is not None else None
 
     @asynccontextmanager
-    async def _permissions_session(self) -> AsyncIterator[SqlAlchemySession]:
+    async def _permissions_session(self, backend: StorageBackend[Any]) -> AsyncIterator[Any]:
+        if not backend.requires_session:
+            try:
+                yield None
+                await backend.commit(None)
+            except BaseException:
+                await backend.rollback(None)
+                raise
+            return
         factory = type(self).permissions_session_factory
         if factory is not None:
             async with factory() as session:
                 try:
                     yield session
-                    await _BACKEND.commit(session)
+                    await backend.commit(session)
                 except BaseException:
-                    await _BACKEND.rollback(session)
+                    await backend.rollback(session)
                     raise
             return
         user_db: Any = getattr(self, "user_db", None)
@@ -141,18 +168,19 @@ class PermissionsUserManagerMixin:
         shared: SqlAlchemySession = user_db.session
         try:
             yield shared
-            await _BACKEND.commit(shared)
+            await backend.commit(shared)
         except BaseException:
-            await _BACKEND.rollback(shared)
+            await backend.rollback(shared)
             raise
 
     async def on_after_register(self, user: Any, request: Request | None = None) -> None:
         """Assign every ``is_default`` role of the user's tenant, then run the app's hook."""
         tenant_id = self._permissions_tenant(user)
-        async with self._permissions_session() as session:
-            defaults = await _BACKEND.role_store(session).list_default(tenant_id)
+        backend = self._permissions_backend()
+        async with self._permissions_session(backend) as session:
+            defaults = await backend.role_store(session).list_default(tenant_id)
             if defaults:
-                store = _BACKEND.user_role_store(session)
+                store = backend.user_role_store(session)
                 user_id = str(user.id)
                 current = await store.get_roles(user_id, tenant_id)
                 names = list(dict.fromkeys([*current, *(r.name for r in defaults)]))
@@ -166,14 +194,16 @@ class PermissionsUserManagerMixin:
         """Remove the user's role assignments and direct grants, then run the app's hook."""
         tenant_id = self._permissions_tenant(user)
         user_id = str(user.id)
-        async with self._permissions_session() as session:
-            await _BACKEND.user_role_store(session).delete_all_for_user(user_id, tenant_id)
-            await _BACKEND.grant_store(session).delete_all_for_provider(
+        backend = self._permissions_backend()
+        async with self._permissions_session(backend) as session:
+            await backend.user_role_store(session).delete_all_for_user(user_id, tenant_id)
+            await backend.grant_store(session).delete_all_for_provider(
                 USER_PROVIDER, user_id, tenant_id
             )
         # After the commit, so a concurrent check cannot re-cache the old grants.
-        if self.permissions_cache is not None:
-            await self.permissions_cache.invalidate(USER_PROVIDER, user_id, tenant_id)
+        cache = self._permissions_cache()
+        if cache is not None:
+            await cache.invalidate(USER_PROVIDER, user_id, tenant_id)
         parent: Any = super()
         hook = getattr(parent, "on_after_delete", None)
         if hook is not None:

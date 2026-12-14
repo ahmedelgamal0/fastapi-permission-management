@@ -45,6 +45,10 @@ from fastapi_permission_management import StorageBackend
 
 
 class MyBackend:  # structurally a StorageBackend[MyCtx]
+    #: True if setup_permissions must be given a session_dependency (it raises ValueError
+    #: at setup otherwise). SqlAlchemyBackend is True, InMemoryBackend is False.
+    requires_session = True
+
     def grant_store(self, ctx: MyCtx) -> PermissionGrantStore:
         return MyGrantStore(ctx)
 

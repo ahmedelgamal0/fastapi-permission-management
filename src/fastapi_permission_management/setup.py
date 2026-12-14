@@ -177,12 +177,12 @@ def setup_permissions(
     undefined permissions raise ``RoutePermissionError``.
     """
     if backend is None:
-        if session_dependency is None:
-            raise ValueError(
-                "session_dependency is required with the default SQLAlchemy backend; "
-                "pass it, or pass `backend=` for a backend that needs no session."
-            )
         backend = _default_backend()
+    if session_dependency is None and backend.requires_session:
+        raise ValueError(
+            f"session_dependency is required with {type(backend).__name__} (it needs a "
+            "session); pass it, or use a backend that needs no session."
+        )
     all_providers = list(providers)
     if not any(isinstance(p, PermissionManagementPermissions) for p in all_providers):
         all_providers.append(PermissionManagementPermissions())  # guards the management router

@@ -29,8 +29,11 @@ class StorageBackend(Protocol[CtxT]):
     """Everything the checker, manager, seeder and management router need from storage.
 
     The stores only write (flush); the package calls :meth:`commit` when a unit of work
-    succeeds and :meth:`rollback` when it must be undone.
+    succeeds and :meth:`rollback` when it must be undone. ``requires_session`` says whether
+    ``setup_permissions`` must be given a ``session_dependency`` for this backend.
     """
+
+    requires_session: bool
 
     def grant_store(self, ctx: CtxT) -> PermissionGrantStore: ...
 
@@ -52,6 +55,8 @@ class InMemoryBackend:
     ``await backend.commit(None)``, otherwise a later rollback discards it. There is no
     isolation between concurrent requests.
     """
+
+    requires_session = False
 
     def __init__(self) -> None:
         self._grants = InMemoryPermissionGrantStore()

@@ -26,6 +26,8 @@ def _session(ctx: object) -> AsyncSession:
 class SqlAlchemyBackend:
     """Default backend. The stores flush; ``commit`` / ``rollback`` act on the session."""
 
+    requires_session = True
+
     def grant_store(self, ctx: AsyncSession) -> SqlAlchemyPermissionGrantStore:
         return SqlAlchemyPermissionGrantStore(_session(ctx))
 
