@@ -11,6 +11,7 @@ ORM.
 | `SqlAlchemyBackend()` (default) | Production with SQLAlchemy 2.0 async | required, yields the app's `AsyncSession` |
 | `BeanieBackend()` | MongoDB via Beanie ([guide](beanie-mongodb.md)) | optional: a client session for transactions |
 | `TortoiseBackend()` | Tortoise ORM ([guide](tortoise.md)) | optional: `transaction_session` for atomic requests |
+| `PiccoloBackend()` | Piccolo ORM ([guide](piccolo.md)) | optional: `transaction_session` for atomic requests |
 | `InMemoryBackend()` | Tests and prototypes | optional |
 
 ```python

@@ -65,6 +65,7 @@ from fastapi_permission_management.value_providers import (
 
 if TYPE_CHECKING:
     from fastapi_permission_management.stores.beanie import BeanieBackend
+    from fastapi_permission_management.stores.piccolo import PiccoloBackend
     from fastapi_permission_management.stores.sqlalchemy import SqlAlchemyBackend
     from fastapi_permission_management.stores.tortoise import TortoiseBackend
 
@@ -84,6 +85,10 @@ def __getattr__(name: str) -> Any:
         from fastapi_permission_management.stores.tortoise import TortoiseBackend
 
         return TortoiseBackend
+    if name == "PiccoloBackend":
+        from fastapi_permission_management.stores.piccolo import PiccoloBackend
+
+        return PiccoloBackend
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
@@ -124,6 +129,7 @@ __all__ = [
     "PermissionSideMismatchError",
     "PermissionValueProvider",
     "PermissionsModule",
+    "PiccoloBackend",
     "RedisPermissionCache",
     "Role",
     "RolePermissionValueProvider",

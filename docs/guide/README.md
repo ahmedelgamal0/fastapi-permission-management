@@ -18,3 +18,4 @@ for the 2-minute quick start; the design is in
 - [SQLModel](sqlmodel.md)
 - [MongoDB with Beanie](beanie-mongodb.md)
 - [Tortoise ORM](tortoise.md)
+- [Piccolo ORM](piccolo.md)

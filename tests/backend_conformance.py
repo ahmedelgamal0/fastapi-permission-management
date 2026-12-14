@@ -255,6 +255,61 @@ async def _tortoise_transactional_backend() -> AsyncIterator[BackendHandle]:
         yield handle
 
 
+@asynccontextmanager
+async def piccolo_database(path: str | None = None) -> AsyncIterator[Any]:
+    """A throw-away SQLite file (Piccolo opens a connection per query) with the tables."""
+    import tempfile
+    from pathlib import Path
+
+    from piccolo.engine.sqlite import SQLiteEngine
+    from piccolo.table import create_db_tables
+
+    from fastapi_permission_management.stores.piccolo import TABLES
+
+    with tempfile.TemporaryDirectory() as tmp:
+        engine = SQLiteEngine(path=path or str(Path(tmp) / "piccolo.sqlite"))
+        for table in TABLES:
+            table._meta.db = engine
+        await create_db_tables(*TABLES, if_not_exists=True)
+        yield engine
+
+
+async def _piccolo_handle(transactions: bool) -> AsyncIterator[BackendHandle]:
+    from fastapi_permission_management.stores.piccolo import PiccoloBackend, transaction_session
+
+    async with piccolo_database():
+
+        @asynccontextmanager
+        async def open_ctx() -> AsyncIterator[Any]:
+            if transactions:
+                async with transaction_session() as session:
+                    yield session
+            else:
+                yield None
+
+        async def get_session() -> AsyncIterator[Any]:
+            async with open_ctx() as session:
+                yield session
+
+        yield BackendHandle(
+            PiccoloBackend(), get_session if transactions else None, open_ctx, transactions
+        )
+
+
+@asynccontextmanager
+async def _piccolo_backend() -> AsyncIterator[BackendHandle]:
+    """No transaction: writes apply immediately, rollback cannot undo them."""
+    async for handle in _piccolo_handle(transactions=False):
+        yield handle
+
+
+@asynccontextmanager
+async def _piccolo_transactional_backend() -> AsyncIterator[BackendHandle]:
+    """One ``engine.transaction()`` per request."""
+    async for handle in _piccolo_handle(transactions=True):
+        yield handle
+
+
 #: Add a backend here to run the whole contract against it.
 BACKENDS: dict[str, BackendFactory] = {
     "sqlalchemy": _sqlalchemy_backend,
@@ -264,6 +319,8 @@ BACKENDS: dict[str, BackendFactory] = {
     "beanie-transactions": _beanie_transactional_backend,
     "tortoise": _tortoise_backend,
     "tortoise-transactions": _tortoise_transactional_backend,
+    "piccolo": _piccolo_backend,
+    "piccolo-transactions": _piccolo_transactional_backend,
 }
 
 N = PermissionManagementPermissionNames
