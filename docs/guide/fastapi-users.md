@@ -20,6 +20,9 @@ perms = setup_permissions(
 
 class UserManager(PermissionsUserManagerMixin, UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
     permissions_cache = cache  # the cache given to setup_permissions
+
+
+UserManager.permissions_module = perms  # the module setup_permissions returned
 ```
 
 ## `principal_dependency`
@@ -33,7 +36,8 @@ Put it before the fastapi-users bases:
 - `on_after_register` assigns every role flagged `is_default` in the user's tenant.
 - `on_after_delete` removes the user's role assignments and direct (`U`) grants in that tenant and invalidates the cache, so no rows are orphaned.
 - Both call `super()`, so your own hooks still run. If you override them in the same class, call `super()` yourself.
-- Settings (class attributes): `permissions_tenant_getter`, `permissions_cache`, and `permissions_session_factory` (a callable returning an `AsyncSession`, such as an `async_sessionmaker`). Without a factory the mixin uses `user_db.session` when the user database is `SQLAlchemyUserDatabase`; any other user database needs the factory, otherwise a `RuntimeError` says so.
+- `permissions_module` (the value `setup_permissions` returns) makes the mixin use that module's storage backend, so default roles and delete cleanup work with any backend, for example `InMemoryBackend`. Backends that need no session get a `None` context and ignore the session settings below, and `permissions_cache` defaults to the module's cache. Unset, the SQLAlchemy backend is assumed.
+- Settings (class attributes): `permissions_module`, `permissions_tenant_getter`, `permissions_cache`, and `permissions_session_factory` (a callable returning an `AsyncSession`, such as an `async_sessionmaker`). Without a factory the mixin uses `user_db.session` when the user database is `SQLAlchemyUserDatabase`; any other user database needs the factory, otherwise a `RuntimeError` says so.
 - **Commits:** the stores only flush, so the mixin commits at the end of each hook (and rolls back on an error). With `user_db.session` that is the session fastapi-users already committed the new user on.
 
 ## Failure modes and limits

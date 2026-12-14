@@ -22,6 +22,7 @@ from sqlalchemy.orm import DeclarativeBase
 
 from fastapi_permission_management import (
     CurrentPrincipal,
+    InMemoryBackend,
     InMemoryPermissionCache,
     PermissionDefinitionContext,
     PermissionDefinitionProvider,
@@ -505,3 +506,31 @@ async def test_session_error_rolls_back(build: Any, monkeypatch: pytest.MonkeyPa
         manager = await env.manager(session)
         with pytest.raises(ValueError, match="db down"):
             await manager.on_after_register(SimpleNamespace(id=uuid.uuid4()))
+
+
+async def test_mixin_uses_the_configured_modules_backend() -> None:
+    backend = InMemoryBackend()
+    cache = InMemoryPermissionCache(ttl=300)
+    module = setup_permissions(
+        FastAPI(),
+        providers=[Perms()],
+        principal_dependency=lambda: None,
+        backend=backend,
+        cache=cache,
+    )
+    await backend.role_store(None).add(Role(name="member", is_default=True))
+    await backend.commit(None)
+
+    class Manager(PermissionsUserManagerMixin):
+        permissions_module = module  # no session factory, no SQLAlchemy user database
+        user_db = object()
+
+    user = SimpleNamespace(id=uuid.uuid4())
+    await Manager().on_after_register(user)
+    assert await backend.user_role_store(None).get_roles(str(user.id), None) == ["member"]
+
+    await module.create_manager(None).grant("Reports.Read", "U", str(user.id))
+    await backend.commit(None)
+    await Manager().on_after_delete(user)
+    assert await backend.user_role_store(None).get_roles(str(user.id), None) == []
+    assert not await backend.grant_store(None).get_grants("U", str(user.id), None)

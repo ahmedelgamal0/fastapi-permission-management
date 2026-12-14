@@ -67,7 +67,7 @@ async def _commit(
     tenant_id: str | None,
 ) -> None:
     """Commit, then invalidate again so a read between write and commit cannot stick."""
-    await session.commit()
+    await module.backend.commit(session)
     if module.cache is not None:
         for provider_name, provider_key in keys:
             await module.cache.invalidate(provider_name, provider_key, tenant_id)
@@ -80,7 +80,7 @@ async def _rollback(
     tenant_id: str | None,
 ) -> None:
     """Roll back and drop any cache entries filled from the uncommitted state."""
-    await session.rollback()
+    await module.backend.rollback(session)
     if module.cache is not None:
         for provider_name, provider_key in keys:
             await module.cache.invalidate(provider_name, provider_key, tenant_id)
@@ -180,7 +180,7 @@ def get_permissions_router(role_source: RoleSource = "principal") -> APIRouter:
                     u.name, provider_name, provider_key, u.is_granted, principal.tenant_id
                 )
         except (PermissionNotDefinedError, PermissionSideMismatchError) as exc:
-            await session.rollback()  # all or nothing
+            await module.backend.rollback(session)  # all or nothing
             if module.cache is not None:
                 await module.cache.invalidate(provider_name, provider_key, principal.tenant_id)
             raise HTTPException(422, str(exc)) from exc
@@ -205,7 +205,8 @@ def get_permissions_router(role_source: RoleSource = "principal") -> APIRouter:
         principal: CurrentPrincipal = _REQUIRE_ROLES_CREATE,
         session: Any = Depends(_session_placeholder),
     ) -> RoleDto:
-        store = _module(request).create_role_store(session)
+        module = _module(request)
+        store = module.create_role_store(session)
         role = Role(
             name=body.name,
             tenant_id=principal.tenant_id,
@@ -216,7 +217,7 @@ def get_permissions_router(role_source: RoleSource = "principal") -> APIRouter:
             created = await store.add(role)
         except ValueError as exc:
             raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
-        await session.commit()
+        await module.backend.commit(session)
         return _role_dto(created)
 
     @router.put("/roles/{role_id}", response_model=RoleDto, tags=role_tag)
@@ -313,7 +314,7 @@ def get_permissions_router(role_source: RoleSource = "principal") -> APIRouter:
                 raise HTTPException(422, f"Unknown roles: {', '.join(unknown)}.")
             store = module.create_user_role_store(session)
             await store.set_roles(user_id, principal.tenant_id, body.roles)
-            await session.commit()
+            await module.backend.commit(session)
             return UserRolesDto(roles=await store.get_roles(user_id, principal.tenant_id))
 
     return router
