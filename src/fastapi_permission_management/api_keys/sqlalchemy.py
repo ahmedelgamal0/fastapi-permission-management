@@ -88,26 +88,26 @@ class SqlAlchemyApiKeyStore:
         self._session = session
 
     async def add(self, key: ApiKey) -> ApiKey:
-        self._session.add(
-            ApiKeyModel(
-                id=key.id,
-                prefix=key.prefix,
-                key_hash=key.key_hash,
-                name=key.name,
-                client_id=key.client_id,
-                tenant_id=key.tenant_id,
-                roles=list(key.roles),
-                owner_user_id=key.owner_user_id,
-                created_at=key.created_at,
-                expires_at=key.expires_at,
-                revoked_at=key.revoked_at,
-                last_used_at=key.last_used_at,
-            )
+        row = ApiKeyModel(
+            id=key.id,
+            prefix=key.prefix,
+            key_hash=key.key_hash,
+            name=key.name,
+            client_id=key.client_id,
+            tenant_id=key.tenant_id,
+            roles=list(key.roles),
+            owner_user_id=key.owner_user_id,
+            created_at=key.created_at,
+            expires_at=key.expires_at,
+            revoked_at=key.revoked_at,
+            last_used_at=key.last_used_at,
         )
         try:
-            await self._session.flush()
+            # A savepoint: a prefix collision undoes only this insert, not the caller's work.
+            async with self._session.begin_nested():
+                self._session.add(row)
+                await self._session.flush()
         except IntegrityError as exc:
-            await self._session.rollback()
             raise ValueError(f"API key prefix {key.prefix!r} already exists.") from exc
         return key
 

@@ -108,9 +108,24 @@ tenant (another tenant's key id is a 404).
 | `GET /api-keys` | `PermissionManagement.ApiKeys` | lists keys without secrets or hashes |
 | `DELETE /api-keys/{id}` | `PermissionManagement.ApiKeys.Revoke` | revokes now and invalidates the client's cache |
 
-`client_id` defaults to `apikey-<prefix>` (grants per key). Give several keys the same
-`client_id` to share grants. Whoever may **create** keys can choose any `client_id` and `roles`,
-so treat `ApiKeys.Create` as a privileged permission.
+`client_id` defaults to `apikey-<prefix>` (a fresh id per key, with no grants).
+
+### Security: a key cannot grant more than its creator has
+
+`ApiKeys.Create` alone does not let anyone mint a more powerful key:
+
+- **Roles.** A new key's `roles` must be a subset of the creator's own effective roles in that
+  tenant (read according to `role_source`). Otherwise: **403** naming the offending roles. A
+  creator who also holds `PermissionManagement.Roles.Update` may use any existing role of the
+  tenant; a role that does not exist is a **422**.
+- **`client_id`.** Omit it to get a fresh, grant-free one. A supplied `client_id` that already
+  has grants (provider `C`) or belongs to another active (not revoked, not expired) key in the
+  tenant is refused with **409**, so a key cannot take over an existing client's permissions,
+  such as a mode A client or another key. Creators holding `PermissionManagement.Grants` are
+  exempt: they could grant those permissions anyway. To share grants between keys on purpose,
+  create the first key (or the grants) as such a creator.
+- Limit: a mode A client that has no `C` grants (it gets everything from roles) is not
+  detected; roles are still restricted as above.
 
 See [`examples/14_api_keys.py`](../../examples/14_api_keys.py): create, grant, call, revoke.
 

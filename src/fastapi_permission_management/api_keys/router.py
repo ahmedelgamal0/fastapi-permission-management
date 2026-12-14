@@ -12,10 +12,11 @@ from pydantic import BaseModel, Field
 from fastapi_permission_management.api.permissions import PermissionManagementPermissionNames
 from fastapi_permission_management.api_keys.builtin import (
     ApiKeySource,
+    _usable,
     create_api_key,
     resolve_store,
 )
-from fastapi_permission_management.api_keys.store import ApiKey
+from fastapi_permission_management.api_keys.store import ApiKey, ApiKeyStore
 from fastapi_permission_management.dependencies import _session_placeholder, require_permission
 from fastapi_permission_management.principal import CurrentPrincipal
 from fastapi_permission_management.value_providers import CLIENT_PROVIDER
@@ -81,12 +82,75 @@ def _module(request: Request) -> PermissionsModule:
     return module
 
 
+async def _effective_roles(module: PermissionsModule, session: Any, principal: Any) -> set[str]:
+    """The roles the principal holds, read the way the role provider reads them."""
+    roles: list[str] = []
+    if module.role_source in ("principal", "both"):
+        roles.extend(principal.roles)
+    if module.role_source in ("store", "both") and principal.user_id:
+        roles.extend(
+            await module.create_user_role_store(session).get_roles(
+                principal.user_id, principal.tenant_id
+            )
+        )
+    return set(roles)
+
+
+async def _authorize_new_key(
+    module: PermissionsModule,
+    session: Any,
+    principal: CurrentPrincipal,
+    store: ApiKeyStore,
+    body: ApiKeyCreateDto,
+) -> None:
+    """Refuse keys that would give the creator permissions they do not have.
+
+    Roles must be the creator's own, unless they may update roles (then any existing role of
+    the tenant). An explicit ``client_id`` that already has grants or belongs to another
+    active key is refused, unless the creator may change grants.
+    """
+    checker = module.create_checker(session)
+    can = await checker.is_granted_many(principal, [_N.ROLES_UPDATE, _N.GRANTS])
+    tenant_id = principal.tenant_id
+
+    wanted = list(dict.fromkeys(body.roles))
+    foreign = [r for r in wanted if r not in await _effective_roles(module, session, principal)]
+    if foreign:
+        if not can[_N.ROLES_UPDATE]:
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                "Cannot give a key roles you do not hold: " + ", ".join(foreign) + ".",
+            )
+        role_store = module.create_role_store(session)
+        unknown = [r for r in foreign if await role_store.get_by_name(r, tenant_id) is None]
+        if unknown:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY, "Unknown roles: " + ", ".join(unknown) + "."
+            )
+
+    if body.client_id is not None and not can[_N.GRANTS]:
+        grants = await module.backend.grant_store(session).get_grants(
+            CLIENT_PROVIDER, body.client_id, tenant_id
+        )
+        now = datetime.now(timezone.utc)
+        in_use = any(
+            k.client_id == body.client_id and _usable(k, now) for k in await store.list(tenant_id)
+        )
+        if grants or in_use:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                f"client_id {body.client_id!r} is already in use; omit it to get a fresh one.",
+            )
+
+
 def api_keys_router(*, store: ApiKeySource = None) -> APIRouter:
     """``POST/GET /api-keys`` and ``DELETE /api-keys/{id}`` (include with a prefix).
 
     Guarded by ``PermissionManagement.ApiKeys``, ``.Create`` and ``.Revoke``. Keys belong to
-    the calling principal's tenant; other tenants' keys do not exist here. Whoever may create
-    keys may pick any ``client_id`` and ``roles``, so treat that permission as privileged.
+    the calling principal's tenant; other tenants' keys do not exist here. A new key's roles
+    must be the creator's own (or any existing role with ``Roles.Update``) and a ``client_id``
+    that already has grants or another active key is refused (409) unless the creator holds
+    ``PermissionManagement.Grants``: creating a key cannot grant more than the creator has.
     """
     router = APIRouter()
     tags: list[str | Enum] = ["API keys"]
@@ -107,8 +171,10 @@ def api_keys_router(*, store: ApiKeySource = None) -> APIRouter:
             if expires_at <= datetime.now(timezone.utc):
                 raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "expires_at is past.")
         module = _module(request)
+        key_store = resolve_store(store, session)
+        await _authorize_new_key(module, session, principal, key_store, body)
         key, full_key = await create_api_key(
-            resolve_store(store, session),
+            key_store,
             name=body.name,
             client_id=body.client_id,
             roles=body.roles,

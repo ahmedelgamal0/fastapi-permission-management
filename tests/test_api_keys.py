@@ -44,6 +44,7 @@ from fastapi_permission_management.api_keys.sqlalchemy import (
     SqlAlchemyApiKeyStore,
     create_api_keys_table,
 )
+from fastapi_permission_management.stores.base import Role
 from fastapi_permission_management.stores.sqlalchemy import create_all
 
 API = "/api-keys"
@@ -83,8 +84,10 @@ class Env:
                 await manager.set(name, provider, key, True, tenant)
             await session.commit()
 
-    async def create_key(self, tenant: str | None = None, **body: Any) -> dict[str, Any]:
-        headers = {"x-user": "admin", "x-roles": "keyadmin"}
+    async def create_key(
+        self, tenant: str | None = None, creator_roles: str = "keyadmin", **body: Any
+    ) -> dict[str, Any]:
+        headers = {"x-user": "admin", "x-roles": creator_roles}
         if tenant:
             headers["x-tenant"] = tenant
         body.setdefault("name", "script")
@@ -206,7 +209,7 @@ async def test_all_bad_keys_give_the_same_401(env: Env) -> None:
     await env.grant("C", "c", ["Reports.View"])
     secret = good["key"].split("_", 2)[2]
 
-    revoked = await env.create_key(client_id="c")
+    revoked = await env.create_key(client_id="c-revoked")
     admin = {"x-user": "a", "x-roles": "keyadmin"}
     assert (await env.client.delete(f"{API}/{revoked['id']}", headers=admin)).status_code == 204
 
@@ -320,7 +323,9 @@ async def test_last_used_is_throttled(env: Env) -> None:
 async def test_roles_on_a_key_with_role_grants() -> None:
     async for env in build(role_source="both"):
         await env.grant("R", "integration", ["Reports.View"])
-        with_role = await env.create_key(client_id="a", roles=["integration"])
+        with_role = await env.create_key(
+            client_id="a", roles=["integration"], creator_roles="keyadmin,integration"
+        )
         without = await env.create_key(client_id="b")
         assert (await env.client.get("/reports", headers=key_header(with_role))).status_code == 200
         assert (await env.client.get("/reports", headers=key_header(without))).status_code == 403
@@ -329,7 +334,12 @@ async def test_roles_on_a_key_with_role_grants() -> None:
 async def test_key_roles_ignored_with_role_source_store() -> None:
     async for env in build(role_source="store"):
         await env.grant("R", "integration", ["Reports.View"])
-        await env.grant("U", "admin", KEY_PERMS)  # with role_source="store" roles are not read
+        await env.grant(
+            "U", "admin", [*KEY_PERMS, N.ROLES, N.ROLES_UPDATE]
+        )  # roles are not read here
+        async with env.sessions() as session:
+            await env.perms.create_role_store(session).add(Role(name="integration"))
+            await session.commit()
         created = await env.create_key(client_id="a", roles=["integration"])
         assert (await env.client.get("/reports", headers=key_header(created))).status_code == 403
 
@@ -393,6 +403,110 @@ async def test_default_store_needs_a_session() -> None:
 
     with pytest.raises(TypeError):
         resolve_store(None, None)
+
+
+# --------------------------------------------------------------------------- privilege escalation
+
+
+async def post_key(
+    env: Env, creator: str, tenant: str | None = None, **body: Any
+) -> httpx.Response:
+    headers = {"x-user": "creator", "x-roles": creator}
+    if tenant:
+        headers["x-tenant"] = tenant
+    body.setdefault("name", "k")
+    return await env.client.post(API, json=body, headers=headers)
+
+
+async def add_role(env: Env, name: str, tenant: str | None = None) -> None:
+    async with env.sessions() as session:
+        await env.perms.create_role_store(session).add(Role(name=name, tenant_id=tenant))
+        await session.commit()
+
+
+async def test_roles_the_creator_does_not_hold_are_refused(env: Env) -> None:
+    await add_role(env, "admin")
+    res = await post_key(env, "keyadmin", roles=["admin", "other"])
+    assert res.status_code == 403
+    assert "admin" in res.json()["detail"] and "other" in res.json()["detail"]
+    assert (await env.client.get(API, headers={"x-user": "a", "x-roles": "keyadmin"})).json() == []
+
+
+async def test_a_subset_of_the_creators_roles_is_allowed(env: Env) -> None:
+    res = await post_key(env, "keyadmin,billing,ops", roles=["billing", "ops"])
+    assert res.status_code == 201
+    assert res.json()["roles"] == ["billing", "ops"]
+
+
+async def test_roles_update_allows_any_existing_role_and_unknown_is_422(env: Env) -> None:
+    await env.grant("R", "roleadmin", [*KEY_PERMS, N.ROLES, N.ROLES_UPDATE])
+    await add_role(env, "admin")
+    ok = await post_key(env, "roleadmin", roles=["admin"])
+    assert ok.status_code == 201 and ok.json()["roles"] == ["admin"]
+    unknown = await post_key(env, "roleadmin", roles=["admin", "ghost"])
+    assert unknown.status_code == 422 and "ghost" in unknown.json()["detail"]
+    assert "admin" not in unknown.json()["detail"]
+
+
+async def test_roles_are_checked_per_tenant(env: Env) -> None:
+    await env.grant("R", "roleadmin", [*KEY_PERMS, N.ROLES, N.ROLES_UPDATE], "t1")
+    await add_role(env, "t2-only", tenant="t2")
+    res = await post_key(env, "roleadmin", tenant="t1", roles=["t2-only"])
+    assert res.status_code == 422
+
+
+async def test_a_granted_client_id_is_refused_unless_creator_holds_grants(env: Env) -> None:
+    await env.grant("C", "mode-a-bot", ["Reports.View"])
+    res = await post_key(env, "keyadmin", client_id="mode-a-bot")
+    assert res.status_code == 409
+
+    await env.grant("R", "granter", [*KEY_PERMS, N.GRANTS])
+    ok = await post_key(env, "granter", client_id="mode-a-bot")
+    assert ok.status_code == 201 and ok.json()["client_id"] == "mode-a-bot"
+    assert (await env.client.get("/reports", headers=key_header(ok.json()))).status_code == 200
+
+
+async def test_another_active_keys_client_id_is_refused(env: Env) -> None:
+    first = await post_key(env, "keyadmin", client_id="shared")
+    assert first.status_code == 201  # nothing granted and nobody else uses it yet
+    assert (await post_key(env, "keyadmin", client_id="shared")).status_code == 409
+    await env.grant("R", "granter", [*KEY_PERMS, N.GRANTS])
+    assert (await post_key(env, "granter", client_id="shared")).status_code == 201
+    # another tenant's keys do not count
+    assert (await post_key(env, "keyadmin", tenant="t1", client_id="solo")).status_code == 201
+    assert (await post_key(env, "keyadmin", tenant="t2", client_id="solo")).status_code == 201
+
+
+async def test_a_revoked_keys_client_id_can_be_reused(env: Env) -> None:
+    first = await post_key(env, "keyadmin", client_id="again")
+    headers = {"x-user": "a", "x-roles": "keyadmin"}
+    await env.client.delete(f"{API}/{first.json()['id']}", headers=headers)
+    assert (await post_key(env, "keyadmin", client_id="again")).status_code == 201
+
+
+async def test_generated_client_ids_are_unique_and_have_no_grants(env: Env) -> None:
+    a = await post_key(env, "keyadmin")
+    b = await post_key(env, "keyadmin")
+    assert a.status_code == b.status_code == 201
+    assert a.json()["client_id"] != b.json()["client_id"]
+    async with env.sessions() as session:
+        grants = env.perms.backend.grant_store(session)
+        for created in (a.json(), b.json()):
+            assert await grants.get_grants("C", created["client_id"], None) == []
+    assert (await env.client.get("/reports", headers=key_header(a.json()))).status_code == 403
+
+
+async def test_a_key_collision_keeps_the_callers_unit_of_work(env: Env) -> None:
+    async with env.sessions() as session:
+        await env.perms.create_role_store(session).add(Role(name="pending"))  # uncommitted
+        store = SqlAlchemyApiKeyStore(session)
+        key, _ = await create_api_key(store, name="one", client_id="c")
+        with pytest.raises(ValueError):
+            await store.add(ApiKey(key.prefix, "h", "dup", "c", datetime.now(timezone.utc)))
+        await session.commit()
+    async with env.sessions() as session:
+        assert await env.perms.create_role_store(session).get_by_name("pending", None) is not None
+        assert len(await SqlAlchemyApiKeyStore(session).list(None)) == 1
 
 
 # --------------------------------------------------------------------------- mode A
@@ -525,6 +639,34 @@ async def test_first_principal_keeps_every_security_scheme() -> None:
     security = schema["paths"]["/reports"]["get"]["security"]
     assert security == [{"UserToken": []}, {"ApiKeyHeader": []}]
     assert app.openapi() is schema  # cached, not patched twice
+
+
+async def test_a_raising_dependency_blocks_the_fallback() -> None:
+    app = FastAPI()
+
+    async def strict_user(authorization: str | None = Header(default=None)) -> None:
+        if authorization is not None:
+            raise HTTPException(401, "bad token")
+
+    async def fallback() -> CurrentPrincipal:
+        return CurrentPrincipal(client_id="k")
+
+    setup_permissions(
+        app,
+        providers=[Defs()],
+        principal_dependency=first_principal(strict_user, fallback),
+        backend=InMemoryBackend(),
+    )
+
+    @app.get("/me", dependencies=[Depends(require_permission("Reports.View"))])
+    async def me() -> dict[str, str]:
+        return {}
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+        res = await client.get("/me", headers={"authorization": "Bearer broken"})
+        assert res.status_code == 401 and res.json()["detail"] == "bad token"
+        assert (await client.get("/me")).status_code == 403  # the fallback ran: key, no grant
 
 
 def test_first_principal_needs_a_dependency() -> None:
