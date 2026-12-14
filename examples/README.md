@@ -22,6 +22,7 @@ uv run uvicorn examples.01_minimal:app --reload
 | [`06_ui_flags.py`](06_ui_flags.py) | `GET /me/permissions` flags for a frontend, and checks inside a route | `uvicorn examples.06_ui_flags:app --reload` |
 | [`07_decorators_and_any.py`](07_decorators_and_any.py) | `@permission_required`, `require_any_permission`, `require_all=False`, the returned principal | `uvicorn examples.07_decorators_and_any:app --reload` |
 | [`08_fastapi_users.py`](08_fastapi_users.py) | Roles on top of fastapi-users (JWT login): register, 403, an admin assigns a role, 200 | `JWT_SECRET=change-me ADMIN_PASSWORD=change-me-too uvicorn examples.08_fastapi_users:app --reload` |
+| [`09_sqlmodel.py`](09_sqlmodel.py) | A SQLModel `Hero`/`Book` app: SQLModel `AsyncSession`, shared metadata, seeded admin, management API | `uvicorn examples.09_sqlmodel:app --reload` |
 
 > **Header auth is for demos only.** The examples trust `X-User`, `X-Roles` and `X-Tenant`
 > headers so they stay self-contained. Anyone can send those headers; never ship that. Replace

@@ -56,13 +56,21 @@ def grant_body(name: str, granted: bool = True) -> dict[str, object]:
 
 
 @pytest.fixture(autouse=True)
+def fresh_sqlmodel_metadata() -> None:
+    """SQLModel tables register on a process-wide MetaData; reload-safe examples need it empty."""
+    from sqlmodel import SQLModel
+
+    SQLModel.metadata.clear()
+
+
+@pytest.fixture(autouse=True)
 def jwt_secret(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("JWT_SECRET", "test-secret")
     monkeypatch.setenv("ADMIN_PASSWORD", "admin-password-123")
 
 
-def test_gallery_has_the_eight_examples() -> None:
-    assert len(ALL_EXAMPLES) == 8
+def test_gallery_has_the_nine_examples() -> None:
+    assert len(ALL_EXAMPLES) == 9
 
 
 @pytest.mark.parametrize("name", ALL_EXAMPLES)
@@ -283,6 +291,32 @@ async def test_08_requires_admin_password(monkeypatch: pytest.MonkeyPatch) -> No
     with pytest.raises(RuntimeError, match="ADMIN_PASSWORD"):
         async with running("08_fastapi_users"):
             pass
+
+
+async def test_09_sqlmodel_end_to_end() -> None:
+    async with running("09_sqlmodel") as c:
+        admin = hdr("admin")
+        assert (await c.get("/heroes")).status_code == 401
+        assert (await c.get("/heroes", headers=hdr("alice"))).status_code == 403
+        assert (await c.post("/heroes?name=Deadpond", headers=admin)).status_code == 201
+        assert (await c.get("/heroes", headers=admin)).json() == ["Deadpond"]
+        assert (await c.post("/books?title=Dune", headers=admin)).status_code == 201
+        assert (await c.get(f"{API}/roles", headers=admin)).status_code == 200
+
+        url = f"{API}/permissions"
+        params = {"provider_name": "U", "provider_key": "alice"}
+        put = await c.put(url, params=params, headers=admin, **grant_body("Library.Heroes"))
+        assert put.status_code == 204
+        assert (await c.get("/heroes", headers=hdr("alice"))).status_code == 200
+        assert (await c.post("/heroes?name=X", headers=hdr("alice"))).status_code == 403
+
+
+def test_09_sqlmodel_metadata_holds_app_and_permission_tables() -> None:
+    from sqlmodel import SQLModel
+
+    load_example("09_sqlmodel")
+    tables = set(SQLModel.metadata.tables)
+    assert {"hero", "book", "perm_roles", "perm_user_roles", "perm_grants"} <= tables
 
 
 def readme_quickstart() -> str:

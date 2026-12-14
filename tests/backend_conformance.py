@@ -55,9 +55,9 @@ BackendFactory = Callable[[], AbstractAsyncContextManager[BackendHandle]]
 
 
 @asynccontextmanager
-async def _sqlalchemy_backend() -> AsyncIterator[BackendHandle]:
+async def _sqlalchemy_backend(sqlmodel: bool = False) -> AsyncIterator[BackendHandle]:
     from sqlalchemy import event
-    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
     from fastapi_permission_management.stores.sqlalchemy import create_all
 
@@ -74,7 +74,12 @@ async def _sqlalchemy_backend() -> AsyncIterator[BackendHandle]:
         conn.exec_driver_sql("BEGIN")
 
     await create_all(engine)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    session_class: type[AsyncSession] = AsyncSession
+    if sqlmodel:  # SQLModel's AsyncSession subclasses SQLAlchemy's and adds ``exec``
+        from sqlmodel.ext.asyncio.session import AsyncSession as SQLModelAsyncSession
+
+        session_class = SQLModelAsyncSession
+    sessions = async_sessionmaker(engine, class_=session_class, expire_on_commit=False)
 
     async def get_db() -> AsyncIterator[Any]:
         async with sessions() as session:
@@ -84,6 +89,10 @@ async def _sqlalchemy_backend() -> AsyncIterator[BackendHandle]:
         yield BackendHandle(SqlAlchemyBackend(), get_db, sessions)
     finally:
         await engine.dispose()
+
+
+def _sqlmodel_backend() -> AbstractAsyncContextManager[BackendHandle]:
+    return _sqlalchemy_backend(sqlmodel=True)
 
 
 @asynccontextmanager
@@ -98,6 +107,7 @@ async def _in_memory_backend() -> AsyncIterator[BackendHandle]:
 #: Add a backend here to run the whole contract against it.
 BACKENDS: dict[str, BackendFactory] = {
     "sqlalchemy": _sqlalchemy_backend,
+    "sqlmodel": _sqlmodel_backend,
     "memory": _in_memory_backend,
 }
 
