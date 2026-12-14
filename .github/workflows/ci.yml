@@ -36,8 +36,27 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: ${{ matrix.python-version }}
+      # MongoDB for the Beanie backend's conformance tests: a single-node replica set, so
+      # multi-document transactions are tested too. (Service containers can't pass --replSet.)
+      - name: Start MongoDB (single-node replica set)
+        run: |
+          docker run -d --name mongo -p 27017:27017 mongo:7 --replSet rs0 --bind_ip_all
+          for i in $(seq 1 30); do
+            docker exec mongo mongosh --quiet --eval "db.adminCommand('ping').ok" >/dev/null 2>&1 && break
+            sleep 1
+          done
+          docker exec mongo mongosh --quiet --eval \
+            "rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'localhost:27017'}]})"
+          for i in $(seq 1 30); do
+            [ "$(docker exec mongo mongosh --quiet --eval 'db.hello().isWritablePrimary')" = "true" ] && break
+            sleep 1
+          done
+          docker exec mongo mongosh --quiet --eval 'db.hello().isWritablePrimary'
       - run: uv sync --all-extras
       - run: uv run pytest
+        env:
+          # Tests that need MongoDB use this URL and are skipped (with a reason) when it's unset.
+          MONGODB_URL: mongodb://localhost:27017/?replicaSet=rs0&directConnection=true
 
   build:
     runs-on: ubuntu-latest
