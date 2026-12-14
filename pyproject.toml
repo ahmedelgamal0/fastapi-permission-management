@@ -49,6 +49,9 @@ beanie = [
 tortoise = [
     "tortoise-orm>=0.21",
 ]
+piccolo = [
+    "piccolo[sqlite]>=1.0",
+]
 
 [dependency-groups]
 dev = [

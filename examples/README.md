@@ -24,6 +24,7 @@ uv run uvicorn examples.01_minimal:app --reload
 | [`08_fastapi_users.py`](08_fastapi_users.py) | Roles on top of fastapi-users (JWT login): register, 403, an admin assigns a role, 200 | `JWT_SECRET=change-me ADMIN_PASSWORD=change-me-too uvicorn examples.08_fastapi_users:app --reload` |
 | [`09_sqlmodel.py`](09_sqlmodel.py) | A SQLModel `Hero`/`Book` app: SQLModel `AsyncSession`, shared metadata, seeded admin, management API | `uvicorn examples.09_sqlmodel:app --reload` |
 | [`10_tortoise.py`](10_tortoise.py) | Tortoise ORM: an `Article` model, `Tortoise.init` with the package's models, a transaction per request, seeded admin, management API | `uvicorn examples.10_tortoise:app --reload` |
+| [`11_piccolo.py`](11_piccolo.py) | Piccolo ORM: an `Article` table, the package's tables on the engine, a transaction per request, seeded admin, management API | `uvicorn examples.11_piccolo:app --reload` |
 | [`12_beanie_mongodb.py`](12_beanie_mongodb.py) | MongoDB with Beanie: `init_beanie`, an `Article` document, seeded admin, optional transactions (`MONGODB_TRANSACTIONS=1`) | `uvicorn examples.12_beanie_mongodb:app --reload` |
 
 > **Header auth is for demos only.** The examples trust `X-User`, `X-Roles` and `X-Tenant`
