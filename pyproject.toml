@@ -12,8 +12,18 @@ license = "MIT"
 authors = [{ name = "Ahmed Elgamal" }]
 keywords = ["fastapi", "permissions", "rbac", "authorization", "roles", "abp"]
 classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Framework :: AsyncIO",
     "Framework :: FastAPI",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Internet :: WWW/HTTP",
+    "Topic :: Security",
     "Typing :: Typed",
 ]
 dependencies = [
@@ -21,6 +31,13 @@ dependencies = [
     "pydantic>=2.5",
     "sqlalchemy[asyncio]>=2.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/ahmedelgamal0/fastapi-permission-management"
+Documentation = "https://github.com/ahmedelgamal0/fastapi-permission-management/tree/main/docs/guide"
+Repository = "https://github.com/ahmedelgamal0/fastapi-permission-management"
+Issues = "https://github.com/ahmedelgamal0/fastapi-permission-management/issues"
+Changelog = "https://github.com/ahmedelgamal0/fastapi-permission-management/releases"
 
 [project.optional-dependencies]
 redis = ["redis>=5"]

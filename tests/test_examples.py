@@ -300,8 +300,9 @@ async def test_readme_quickstart_runs(tmp_path: Path, monkeypatch: pytest.Monkey
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
-            assert (await client.get("/books")).status_code == 401
-            assert (await client.get("/books", headers=hdr("alice"))).status_code == 403
-            assert (await client.get("/books", headers=hdr("admin"))).status_code == 200
-            assert (await client.post("/books?title=x", headers=hdr("admin"))).status_code == 200
+            assert (await client.get("/reports")).status_code == 401
+            assert (await client.get("/reports", headers=hdr(roles="viewer"))).status_code == 403
+            resp = await client.get("/reports", headers=hdr(roles="admin"))
+            assert resp.status_code == 200
+            assert resp.json() == {"report": "ok"}
     await namespace["engine"].dispose()  # type: ignore[attr-defined]
