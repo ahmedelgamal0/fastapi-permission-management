@@ -37,7 +37,13 @@ def load_example(name: str) -> ModuleType:
 @asynccontextmanager
 async def running(name: str) -> AsyncIterator[httpx.AsyncClient]:
     """Serve a fresh copy of an example in-process, lifespan included."""
-    app: FastAPI = load_example(name).app
+    async with running_module(load_example(name)) as client:
+        yield client
+
+
+@asynccontextmanager
+async def running_module(module: ModuleType) -> AsyncIterator[httpx.AsyncClient]:
+    app: FastAPI = module.app
     async with app.router.lifespan_context(app):  # startup: tables, seed, route scan
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
@@ -69,8 +75,8 @@ def jwt_secret(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ADMIN_PASSWORD", "admin-password-123")
 
 
-def test_gallery_has_the_nine_examples() -> None:
-    assert len(ALL_EXAMPLES) == 9
+def test_gallery_has_the_ten_examples() -> None:
+    assert len(ALL_EXAMPLES) == 10
 
 
 @pytest.mark.parametrize("name", ALL_EXAMPLES)
@@ -317,6 +323,46 @@ def test_09_sqlmodel_metadata_holds_app_and_permission_tables() -> None:
     load_example("09_sqlmodel")
     tables = set(SQLModel.metadata.tables)
     assert {"hero", "book", "perm_roles", "perm_user_roles", "perm_grants"} <= tables
+
+
+class _NoCloseClient:
+    """Delegates to the test's client; the fixture closes it (mongomock's close is not async)."""
+
+    def __init__(self, client: object) -> None:
+        self._client = client
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._client, name)
+
+    async def close(self) -> None:
+        return None
+
+
+@pytest.mark.parametrize("transactions", [False, True], ids=["no-transactions", "transactions"])
+async def test_12_beanie_mongodb_end_to_end(
+    transactions: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from backend_conformance import beanie_database
+
+    monkeypatch.setenv("MONGODB_TRANSACTIONS", "1" if transactions else "0")
+    # A real MongoDB when MONGODB_URL is set (CI), else mongomock; skips with a reason if neither.
+    async with beanie_database(transactions=transactions) as (client, database):
+        module = load_example("12_beanie_mongodb")
+        module.client, module.database = _NoCloseClient(client), database
+        async with running_module(module) as c:
+            admin = hdr("admin")
+            assert (await c.get("/articles")).status_code == 401
+            assert (await c.get("/articles", headers=hdr("alice"))).status_code == 403
+            assert (await c.post("/articles?title=Hello", headers=admin)).status_code == 201
+            assert (await c.get("/articles", headers=admin)).json() == ["Hello"]
+            assert (await c.get(f"{API}/roles", headers=admin)).status_code == 200
+
+            url = f"{API}/permissions"
+            params = {"provider_name": "U", "provider_key": "alice"}
+            put = await c.put(url, params=params, headers=admin, **grant_body("Blog.Articles"))
+            assert put.status_code == 204
+            assert (await c.get("/articles", headers=hdr("alice"))).status_code == 200
+            assert (await c.post("/articles?title=X", headers=hdr("alice"))).status_code == 403
 
 
 def readme_quickstart() -> str:

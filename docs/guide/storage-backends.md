@@ -9,6 +9,7 @@ ORM.
 | Backend | Use it for | `session_dependency` |
 |---|---|---|
 | `SqlAlchemyBackend()` (default) | Production with SQLAlchemy 2.0 async | required, yields the app's `AsyncSession` |
+| `BeanieBackend()` | MongoDB via Beanie ([guide](beanie-mongodb.md)) | optional: a client session for transactions |
 | `InMemoryBackend()` | Tests and prototypes | optional |
 
 ```python
