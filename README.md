@@ -85,7 +85,7 @@ async def create_book(title: str) -> dict[str, str]:
     return {"title": title}
 ```
 
-Open `/docs` to call the management endpoints. Runnable versions live in [`examples/`](examples): `basic_app.py` (a new app, SQLite) and `existing_app_jwt.py` (drop-in for an app with JWT auth).
+Open `/docs` to call the management endpoints. Runnable, tested examples live in the [`examples/`](examples) gallery (see its [README](examples/README.md)): start with `01_minimal.py`, then `02_bookstore.py` (a new app, SQLite) and `03_existing_app_jwt.py` (drop-in for an app with JWT auth).
 
 ## Defining permissions
 
@@ -155,7 +155,7 @@ perms = setup_permissions(
 )
 ```
 
-`role_source` chooses where roles come from: `"principal"` (the principal's `roles`, for example a JWT claim; default), `"store"` (the package's `perm_user_roles` table) or `"both"`. See `examples/existing_app_jwt.py`.
+`role_source` chooses where roles come from: `"principal"` (the principal's `roles`, for example a JWT claim; default), `"store"` (the package's `perm_user_roles` table) or `"both"`. See `examples/03_existing_app_jwt.py`.
 
 ## Seeding
 
