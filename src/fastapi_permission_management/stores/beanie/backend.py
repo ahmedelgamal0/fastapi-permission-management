@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -35,7 +36,11 @@ async def transaction_session(client: Any) -> AsyncIterator[BeanieSession]:
             async with transaction_session(client) as session:
                 yield session
     """
-    async with await client.start_session() as session:
+    # ``AsyncMongoClient.start_session()`` returns the session directly; Motor's is a coroutine.
+    started = client.start_session()
+    if inspect.isawaitable(started):
+        started = await started
+    async with started as session:
         await session.start_transaction()
         try:
             yield session
