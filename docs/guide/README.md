@@ -15,3 +15,4 @@ for the 2-minute quick start; the design is in
 - [Database and Alembic](database-and-alembic.md)
 - [Caching](caching.md)
 - [fastapi-users](fastapi-users.md)
+- [SQLModel](sqlmodel.md)
