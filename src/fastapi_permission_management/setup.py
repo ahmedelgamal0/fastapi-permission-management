@@ -26,6 +26,7 @@ from fastapi_permission_management.dependencies import (
     _principal_placeholder,
     _session_placeholder,
 )
+from fastapi_permission_management.events import EventBuffer, EventDispatcher, EventHandler
 from fastapi_permission_management.exceptions import RoutePermissionError
 from fastapi_permission_management.manager import PermissionManager
 from fastapi_permission_management.seed import PermissionDataSeeder
@@ -135,6 +136,7 @@ class PermissionsModule:
     role_source: RoleSource
     value_providers: ValueProviderFactory | None = None
     backend: StorageBackend[Any] = field(default_factory=_default_backend)
+    events: EventDispatcher = field(default_factory=EventDispatcher)
 
     # ``session`` is the backend context: whatever the session dependency yields
     # (the SQLAlchemy session for SQLAlchemy, ``None`` for backends without one).
@@ -157,8 +159,16 @@ class PermissionsModule:
     def create_checker(self, session: Any = None) -> PermissionChecker:
         return PermissionChecker(self.definitions, self.create_providers(session), self.cache)
 
-    def create_manager(self, session: Any = None) -> PermissionManager:
-        return PermissionManager(self.definitions, self.backend.grant_store(session), self.cache)
+    def create_manager(
+        self, session: Any = None, *, events: EventBuffer | None = None
+    ) -> PermissionManager:
+        """A manager; pass ``events`` (``module.events.buffer(actor)``) to record events.
+
+        Flush the buffer after you commit; without a buffer no events are emitted.
+        """
+        return PermissionManager(
+            self.definitions, self.backend.grant_store(session), self.cache, events
+        )
 
     def create_seeder(
         self,
@@ -166,6 +176,7 @@ class PermissionsModule:
         *,
         admin_role: str = "admin",
         static_roles: Sequence[str] = (),
+        events: EventBuffer | None = None,
     ) -> PermissionDataSeeder:
         return PermissionDataSeeder(
             self.definitions,
@@ -174,6 +185,7 @@ class PermissionsModule:
             self.cache,
             admin_role=admin_role,
             static_roles=static_roles,
+            events=events,
         )
 
     def create_role_store(self, session: Any = None) -> RoleStore:
@@ -213,6 +225,7 @@ def setup_permissions(
     role_source: RoleSource = "principal",
     value_providers: ValueProviderFactory | None = None,
     backend: StorageBackend[Any] | None = None,
+    event_handlers: Iterable[EventHandler] = (),
 ) -> PermissionsModule:
     """Wire permissions into ``app``.
 
@@ -224,7 +237,9 @@ def setup_permissions(
     per-request context may omit ``session_dependency``, which then yields ``None``.
     ``value_providers`` is an optional factory ``ctx -> providers`` replacing the default
     User, Role, Client chain. Routes are scanned at startup (and by ``validate_routes``);
-    undefined permissions raise ``RoutePermissionError``.
+    undefined permissions raise ``RoutePermissionError``. ``event_handlers`` receive every
+    permission event after its change committed (``async def handler(event)``, or sync); see
+    :mod:`fastapi_permission_management.events`.
     """
     if backend is None:
         backend = _default_backend()
@@ -242,6 +257,7 @@ def setup_permissions(
         role_source=role_source,
         value_providers=value_providers,
         backend=backend,
+        events=EventDispatcher(event_handlers),
     )
     app.state.permissions = module
     app.dependency_overrides[_principal_placeholder] = principal_dependency

@@ -16,6 +16,7 @@ for the 2-minute quick start; the design is in
 - [Caching](caching.md)
 - [API keys](api-keys.md)
 - [fastapi-users](fastapi-users.md)
+- [Events and audit log](events-and-audit.md)
 - [SQLModel](sqlmodel.md)
 - [MongoDB with Beanie](beanie-mongodb.md)
 - [Tortoise ORM](tortoise.md)

@@ -22,6 +22,12 @@ from typing import TYPE_CHECKING, Any
 from fastapi import Depends
 
 from fastapi_permission_management.cache import PermissionCache
+from fastapi_permission_management.events import (
+    EventBuffer,
+    EventDispatcher,
+    PermissionRevoked,
+    UserRolesChanged,
+)
 from fastapi_permission_management.principal import CurrentPrincipal
 from fastapi_permission_management.stores.sqlalchemy import SqlAlchemyBackend
 from fastapi_permission_management.value_providers import USER_PROVIDER
@@ -134,6 +140,11 @@ class PermissionsUserManagerMixin:
             cache = module.cache if module is not None else None
         return cache
 
+    def _permissions_events(self) -> EventBuffer:
+        """A buffer into the module's handlers (inert without a module); the actor is unknown."""
+        module = type(self).permissions_module
+        return (module.events if module is not None else EventDispatcher()).buffer(None)
+
     def _permissions_tenant(self, user: Any) -> str | None:
         # Read through the class: a plain function stored on it must not bind to ``self``.
         getter = type(self).permissions_tenant_getter
@@ -177,6 +188,7 @@ class PermissionsUserManagerMixin:
         """Assign every ``is_default`` role of the user's tenant, then run the app's hook."""
         tenant_id = self._permissions_tenant(user)
         backend = self._permissions_backend()
+        events = self._permissions_events()
         async with self._permissions_session(backend) as session:
             defaults = await backend.role_store(session).list_default(tenant_id)
             if defaults:
@@ -185,6 +197,12 @@ class PermissionsUserManagerMixin:
                 current = await store.get_roles(user_id, tenant_id)
                 names = list(dict.fromkeys([*current, *(r.name for r in defaults)]))
                 await store.set_roles(user_id, tenant_id, names)
+                added = tuple(n for n in names if n not in current)
+                if added:
+                    events.record(
+                        UserRolesChanged, tenant_id=tenant_id, user_id=user_id, added=added
+                    )
+        await events.flush()  # after the commit
         parent: Any = super()
         hook = getattr(parent, "on_after_register", None)
         if hook is not None:
@@ -195,11 +213,30 @@ class PermissionsUserManagerMixin:
         tenant_id = self._permissions_tenant(user)
         user_id = str(user.id)
         backend = self._permissions_backend()
+        events = self._permissions_events()
         async with self._permissions_session(backend) as session:
-            await backend.user_role_store(session).delete_all_for_user(user_id, tenant_id)
-            await backend.grant_store(session).delete_all_for_provider(
-                USER_PROVIDER, user_id, tenant_id
-            )
+            role_store = backend.user_role_store(session)
+            grant_store = backend.grant_store(session)
+            roles = await role_store.get_roles(user_id, tenant_id)
+            grants = await grant_store.get_grants(USER_PROVIDER, user_id, tenant_id)
+            await role_store.delete_all_for_user(user_id, tenant_id)
+            await grant_store.delete_all_for_provider(USER_PROVIDER, user_id, tenant_id)
+            if roles:
+                events.record(
+                    UserRolesChanged,
+                    tenant_id=tenant_id,
+                    user_id=user_id,
+                    removed=tuple(sorted(roles)),
+                )
+            for grant in grants:
+                events.record(
+                    PermissionRevoked,
+                    tenant_id=tenant_id,
+                    name=grant.name,
+                    provider_name=USER_PROVIDER,
+                    provider_key=user_id,
+                )
+        await events.flush()  # after the commit
         # After the commit, so a concurrent check cannot re-cache the old grants.
         cache = self._permissions_cache()
         if cache is not None:

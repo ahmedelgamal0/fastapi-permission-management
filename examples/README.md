@@ -28,6 +28,7 @@ uv run uvicorn examples.01_minimal:app --reload
 | [`12_beanie_mongodb.py`](12_beanie_mongodb.py) | MongoDB with Beanie: `init_beanie`, an `Article` document, seeded admin, optional transactions (`MONGODB_TRANSACTIONS=1`) | `uvicorn examples.12_beanie_mongodb:app --reload` |
 | [`13_existing_api_keys.py`](13_existing_api_keys.py) | Mode A: adapt an app's own API keys (scopes become roles) next to user auth, nothing new stored | `uvicorn examples.13_existing_api_keys:app --reload` |
 | [`14_api_keys.py`](14_api_keys.py) | Mode B: built-in API keys: an admin creates a key, grants it a permission, a script uses it, revoke gives 401 | `uvicorn examples.14_api_keys:app --reload` |
+| [`15_audit_log.py`](15_audit_log.py) | Permission events in auditlog-fastapi: grant through the API, then `GET /audit-logs?action=permission.granted` (Python 3.11+, `[auditlog-fastapi]` extra) | `uvicorn examples.15_audit_log:app --reload` |
 
 > **Header auth is for demos only.** The examples trust `X-User`, `X-Roles` and `X-Tenant`
 > headers so they stay self-contained. Anyone can send those headers; never ship that. Replace

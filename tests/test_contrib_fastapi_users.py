@@ -534,3 +534,43 @@ async def test_mixin_uses_the_configured_modules_backend() -> None:
     await Manager().on_after_delete(user)
     assert await backend.user_role_store(None).get_roles(str(user.id), None) == []
     assert not await backend.grant_store(None).get_grants("U", str(user.id), None)
+
+
+async def test_mixin_emits_events_after_its_commit() -> None:
+    backend = InMemoryBackend()
+    seen: list[Any] = []
+    module = setup_permissions(
+        FastAPI(),
+        providers=[Perms()],
+        principal_dependency=lambda: None,
+        backend=backend,
+        event_handlers=[seen.append],
+    )
+    await backend.role_store(None).add(Role(name="member", is_default=True))
+    await backend.commit(None)
+
+    class Manager(PermissionsUserManagerMixin):
+        permissions_module = module
+        user_db = object()
+
+    user = SimpleNamespace(id=uuid.uuid4())
+    await Manager().on_after_register(user)
+    [registered] = seen
+    assert registered.event_type == "UserRolesChanged"
+    assert (registered.user_id, registered.added) == (str(user.id), ("member",))
+    assert registered.actor is None
+
+    await Manager().on_after_register(user)  # roles unchanged: nothing new
+    assert len(seen) == 1
+
+    seen.clear()
+    await module.create_manager(None).grant("Reports.Read", "U", str(user.id))
+    await backend.commit(None)
+    await Manager().on_after_delete(user)
+    assert [e.event_type for e in seen] == ["UserRolesChanged", "PermissionRevoked"]
+    assert seen[0].removed == ("member",)
+    assert (seen[1].name, seen[1].provider_name, seen[1].provider_key) == (
+        "Reports.Read",
+        "U",
+        str(user.id),
+    )

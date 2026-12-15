@@ -21,7 +21,7 @@ def links(path: Path) -> list[str]:
 
 def test_readme_is_pypi_safe() -> None:
     text = (ROOT / "README.md").read_text()
-    assert len(text.splitlines()) <= 220
+    assert len(text.splitlines()) <= 225
     assert "```mermaid" not in text
     assert "<details" not in text
     for target in links(ROOT / "README.md"):

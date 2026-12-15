@@ -61,7 +61,9 @@ fastapi-permission-management/
     api/
       router.py             # get_permissions_router(): the management endpoints below
       schemas.py            # Pydantic DTOs, shaped like ABP's GetPermissionListResultDto
+    events.py               # typed events, EventBuffer (flushed only after commit), EventDispatcher (handler errors are logged)
     contrib/fastapi_users.py  # optional [fastapi-users] extra: principal_dependency, PermissionsUserManagerMixin
+    contrib/auditlog_fastapi.py  # optional [auditlog-fastapi] extra (Python 3.11+): event handler enriching the request's audit entry
     exceptions.py           # PermissionNotDefinedError, AuthorizationError mapped to 403
   tests/
   examples/
