@@ -1,0 +1,49 @@
+# Publishes the MkDocs site to GitHub Pages on every push to main that touches docs or code.
+name: Docs
+
+on:
+  push:
+    branches: [main]
+    paths: ["docs/**", "mkdocs.yml", "src/**", "examples/**", "README.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      mkdocs: ${{ steps.has.outputs.mkdocs }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - id: has
+        run: echo "mkdocs=$([ -f mkdocs.yml ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - uses: astral-sh/setup-uv@v6
+        if: steps.has.outputs.mkdocs == 'true'
+      - if: steps.has.outputs.mkdocs == 'true'
+        run: uv sync --all-extras && uv run mkdocs build --strict --site-dir site
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.has.outputs.mkdocs == 'true'
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    if: needs.build.outputs.mkdocs == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

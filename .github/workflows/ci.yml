@@ -41,6 +41,20 @@ jobs:
       - run: uv sync --all-extras
       - run: uv run pytest # MONGODB_URL comes from start-mongodb; Mongo tests skip without it
 
+  docs:
+    # Builds the MkDocs site strictly (broken links/nav fail CI). Inactive until mkdocs.yml exists (#57).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - id: has
+        run: echo "mkdocs=$([ -f mkdocs.yml ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - uses: astral-sh/setup-uv@v6
+        if: steps.has.outputs.mkdocs == 'true'
+      - if: steps.has.outputs.mkdocs == 'true'
+        run: uv sync --all-extras && uv run mkdocs build --strict
+
   build:
     runs-on: ubuntu-latest
     steps:
