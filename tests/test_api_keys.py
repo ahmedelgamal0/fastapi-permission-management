@@ -44,6 +44,7 @@ from fastapi_permission_management.api_keys.sqlalchemy import (
     SqlAlchemyApiKeyStore,
     create_api_keys_table,
 )
+from fastapi_permission_management.dependencies import _session_placeholder
 from fastapi_permission_management.stores.base import Role
 from fastapi_permission_management.stores.sqlalchemy import create_all
 
@@ -129,6 +130,16 @@ async def build(
     @app.get("/reports", dependencies=[Depends(require_permission("Reports.View"))])
     async def reports() -> dict[str, str]:
         return {"report": "ok"}
+
+    async def add_pending_role(session: Any = Depends(_session_placeholder)) -> None:
+        await perms.create_role_store(session).add(Role(name="pending"))  # not committed
+
+    @app.get(
+        "/pending",
+        dependencies=[Depends(add_pending_role), Depends(require_permission("Reports.View"))],
+    )
+    async def pending() -> dict[str, str]:
+        return {}
 
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
@@ -320,6 +331,18 @@ async def test_last_used_is_throttled(env: Env) -> None:
     assert await last_used() == first  # within a minute: not written again
 
 
+async def test_last_used_update_keeps_pending_writes_of_the_request(env: Env) -> None:
+    created = await env.create_key(client_id="c")
+    await env.grant("C", "c", ["Reports.View"])
+    res = await env.client.get("/pending", headers=key_header(created))
+    assert res.status_code == 200  # the touch did not break the request's unit of work
+    async with env.sessions() as session:
+        [key] = await SqlAlchemyApiKeyStore(session).list(None)
+        assert key.last_used_at is not None
+        # the pending write was persisted with the same transaction, not lost or half-applied
+        assert await env.perms.create_role_store(session).get_by_name("pending", None) is not None
+
+
 async def test_roles_on_a_key_with_role_grants() -> None:
     async for env in build(role_source="both"):
         await env.grant("R", "integration", ["Reports.View"])
@@ -438,21 +461,30 @@ async def test_a_subset_of_the_creators_roles_is_allowed(env: Env) -> None:
     assert res.json()["roles"] == ["billing", "ops"]
 
 
-async def test_roles_update_allows_any_existing_role_and_unknown_is_422(env: Env) -> None:
+async def test_roles_update_allows_any_existing_role_and_unknown_is_422() -> None:
+    async for env in build(role_source="both"):
+        await env.grant("R", "roleadmin", [*KEY_PERMS, N.ROLES, N.ROLES_UPDATE])
+        await add_role(env, "admin")
+        ok = await post_key(env, "roleadmin", roles=["admin"])
+        assert ok.status_code == 201 and ok.json()["roles"] == ["admin"]
+        unknown = await post_key(env, "roleadmin", roles=["admin", "ghost"])
+        assert unknown.status_code == 422 and "ghost" in unknown.json()["detail"]
+        assert "admin" not in unknown.json()["detail"]
+
+
+async def test_roles_update_skips_the_existence_check_with_principal_roles(env: Env) -> None:
+    # role_source="principal": roles only exist in tokens, the role store knows none of them
     await env.grant("R", "roleadmin", [*KEY_PERMS, N.ROLES, N.ROLES_UPDATE])
-    await add_role(env, "admin")
-    ok = await post_key(env, "roleadmin", roles=["admin"])
-    assert ok.status_code == 201 and ok.json()["roles"] == ["admin"]
-    unknown = await post_key(env, "roleadmin", roles=["admin", "ghost"])
-    assert unknown.status_code == 422 and "ghost" in unknown.json()["detail"]
-    assert "admin" not in unknown.json()["detail"]
+    res = await post_key(env, "roleadmin", roles=["token-only"])
+    assert res.status_code == 201 and res.json()["roles"] == ["token-only"]
 
 
-async def test_roles_are_checked_per_tenant(env: Env) -> None:
-    await env.grant("R", "roleadmin", [*KEY_PERMS, N.ROLES, N.ROLES_UPDATE], "t1")
-    await add_role(env, "t2-only", tenant="t2")
-    res = await post_key(env, "roleadmin", tenant="t1", roles=["t2-only"])
-    assert res.status_code == 422
+async def test_roles_are_checked_per_tenant() -> None:
+    async for env in build(role_source="both"):
+        await env.grant("R", "roleadmin", [*KEY_PERMS, N.ROLES, N.ROLES_UPDATE], "t1")
+        await add_role(env, "t2-only", tenant="t2")
+        res = await post_key(env, "roleadmin", tenant="t1", roles=["t2-only"])
+        assert res.status_code == 422
 
 
 async def test_a_granted_client_id_is_refused_unless_creator_holds_grants(env: Env) -> None:
