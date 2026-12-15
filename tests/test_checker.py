@@ -224,6 +224,42 @@ async def test_cache_hits_avoid_store_calls(defs: PermissionDefinitionManager) -
     assert store.calls == after
 
 
+async def test_get_granted_names_applies_all_rules(defs: PermissionDefinitionManager) -> None:
+    store = InMemoryPermissionGrantStore()
+    await grant(
+        store,
+        "Book.Books.Create",
+        "Book.Books.Delete",
+        "Book.Books.Export",
+        "Book.Books.Off",
+        "Book.Other",
+    )
+    checker = make(defs, store)
+    # No parent grant: only the parentless permission survives.
+    assert await checker.get_granted_names(user) == {"Book.Other"}
+    await grant(store, "Book.Books")
+    assert await checker.get_granted_names(user) == {
+        "Book.Books",
+        "Book.Books.Create",
+        "Book.Books.Delete",  # host side
+        "Book.Other",
+    }
+    tenant_user = CurrentPrincipal(user_id="u1", tenant_id="t")
+    await grant(store, "Book.Books", "Book.Books.Export", "Book.Books.Delete", tenant="t")
+    assert await checker.get_granted_names(tenant_user) == {"Book.Books", "Book.Books.Export"}
+
+
+async def test_get_granted_names_uses_cache(defs: PermissionDefinitionManager) -> None:
+    store = CountingStore()
+    await grant(store, "Book.Books", "Book.Other")
+    checker = make(defs, store, cache=InMemoryPermissionCache(ttl=60))
+    first = await checker.get_granted_names(user)
+    assert first == {"Book.Books", "Book.Other"}
+    calls = store.calls
+    assert await checker.get_granted_names(user) == first
+    assert store.calls == calls
+
+
 async def test_no_cache_hits_store_every_time(defs: PermissionDefinitionManager) -> None:
     store = CountingStore()
     checker = make(defs, store)

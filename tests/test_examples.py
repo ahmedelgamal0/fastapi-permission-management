@@ -234,15 +234,22 @@ async def test_05_user_grants() -> None:
 
 async def test_06_ui_flags() -> None:
     async with running("06_ui_flags") as c:
-        assert (await c.get("/me/permissions")).status_code == 401
-        reader = (await c.get("/me/permissions", headers=hdr("rita", "reader"))).json()
-        assert reader == {
-            "BookStore.Books": True,
-            "BookStore.Books.Create": False,
-            "BookStore.Books.Delete": False,
-        }
-        lee = (await c.get("/me/permissions", headers=hdr("lee", "librarian"))).json()
-        assert lee["BookStore.Books.Create"] is True and lee["BookStore.Books.Delete"] is False
+        url = "/api/permissions/me"
+        assert (await c.get(url)).status_code == 401
+        reader = await c.get(url, headers=hdr("rita", "reader"))
+        assert reader.headers["cache-control"] == "private, no-store"
+        assert reader.json() == {"granted": ["BookStore.Books"]}
+        lee = (await c.get(url, headers=hdr("lee", "librarian"))).json()
+        assert lee == {"granted": ["BookStore.Books", "BookStore.Books.Create"]}
+        flags = await c.get(
+            url,
+            params={"names": ["BookStore.Books.Create", "BookStore.Books.Delete"]},
+            headers=hdr("lee", "librarian"),
+        )
+        assert flags.json() == {"BookStore.Books.Create": True, "BookStore.Books.Delete": False}
+        assert (
+            await c.get(url, params={"names": "Nope"}, headers=hdr("lee", "x"))
+        ).status_code == 422
         assert (await c.get("/books", headers=hdr("rita", "reader"))).json() == {"books": ["Dune"]}
         assert "admin_notes" in (await c.get("/books", headers=hdr("root", "admin"))).json()
 

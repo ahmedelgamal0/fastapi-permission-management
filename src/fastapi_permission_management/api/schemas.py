@@ -31,6 +31,10 @@ class PermissionListResultDto(BaseModel):
     groups: list[PermissionGroupDto] = Field(default_factory=list)
 
 
+class GrantedPermissionsDto(BaseModel):
+    granted: list[str] = Field(default_factory=list)
+
+
 class PermissionUpdateDto(BaseModel):
     name: str
     is_granted: bool

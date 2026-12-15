@@ -19,6 +19,7 @@ from fastapi_permission_management import (
     PermissionCache,
     PermissionDefinitionContext,
     PermissionDefinitionProvider,
+    PermissionGrant,
     PermissionManagementPermissionNames,
     PermissionsModule,
     Role,
@@ -60,7 +61,11 @@ USERS = {
 }
 
 
-async def principal_dep(x_user: str | None = Header(default=None)) -> CurrentPrincipal | None:
+async def principal_dep(
+    x_user: str | None = Header(default=None), x_client: str | None = Header(default=None)
+) -> CurrentPrincipal | None:
+    if x_client is not None:  # an API-key style client principal
+        return CurrentPrincipal(client_id=x_client)
     if x_user is None:
         return None
     user_id, tenant = USERS[x_user]
@@ -641,3 +646,97 @@ async def test_permission_required_with_kwargs(env: Env) -> None:
     body = resp.json()
     assert body["q"] == 3
     assert "_permission_check" not in body["kwargs"]  # the injected check never leaks in
+
+
+# --------------------------------------------------------- GET /permissions/me
+
+ME = f"{API}/permissions/me"
+
+
+async def test_me_lists_granted_names_via_role(env: Env) -> None:
+    async with env.sessions() as session:
+        manager = env.module.create_manager(session)
+        await manager.grant("Book.Books", "R", "editor")
+        await manager.grant("Book.Books.Create", "R", "editor")
+        await manager.grant("Book.Other", "U", "bob")
+        await session.commit()
+    resp = await env.client.get(ME, headers=as_("bob"))
+    assert resp.json() == {"granted": ["Book.Other"]}
+    assert resp.headers["cache-control"] == "private, no-store"
+
+
+async def test_me_excludes_child_without_parent(env: Env) -> None:
+    await put_grant(env, "admin", "bob", "Book.Books.Create", True)
+    assert (await env.client.get(ME, headers=as_("bob"))).json() == {"granted": []}
+    await put_grant(env, "admin", "bob", "Book.Books", True)
+    got = (await env.client.get(ME, headers=as_("bob"))).json()
+    assert got == {"granted": ["Book.Books", "Book.Books.Create"]}
+
+
+async def test_me_excludes_host_only_inside_a_tenant(env: Env) -> None:
+    async with env.sessions() as session:
+        store = env.module.backend.grant_store(session)
+        # Written straight to the store: the manager refuses a host-only grant in a tenant,
+        # but stale rows (for example from before a side change) must still not leak.
+        for name in ("Book.Other", "Book.HostOnly"):
+            await store.add(PermissionGrant(name, "U", "bob"))
+            await store.add(PermissionGrant(name, "U", "bob-a", "a"))
+        await session.commit()
+    host = (await env.client.get(ME, headers=as_("bob"))).json()
+    assert host == {"granted": ["Book.HostOnly", "Book.Other"]}
+    assert (await env.client.get(ME, headers=as_("bob_a"))).json() == {"granted": ["Book.Other"]}
+
+
+async def test_me_ignores_store_role_that_does_not_exist(make_env: Callable[..., Any]) -> None:
+    env: Env = await make_env(role_source="store")
+    async with env.sessions() as session:
+        await env.module.create_manager(session).grant("Book.Other", "R", "ghost")
+        await env.module.create_user_role_store(session).set_roles("bob", None, ["ghost"])
+        await session.commit()
+    assert (await env.client.get(ME, headers=as_("bob"))).json() == {"granted": []}
+    await env.client.post(f"{API}/roles", json={"name": "ghost"}, headers=as_("admin"))
+    assert (await env.client.get(ME, headers=as_("bob"))).json() == {"granted": ["Book.Other"]}
+
+
+async def test_me_works_for_client_principals(env: Env) -> None:
+    await put_grant(env, "admin", "svc", "Book.Other", True, provider="C")
+    resp = await env.client.get(ME, headers={"x-client": "svc"})
+    assert resp.json() == {"granted": ["Book.Other"]}
+
+
+async def test_me_anonymous_is_401(env: Env) -> None:
+    assert (await env.client.get(ME)).status_code == 401
+    assert (await env.client.get(ME, params={"names": "Book.Other"})).status_code == 401
+
+
+async def test_me_names_returns_flags_and_422_for_unknown(env: Env) -> None:
+    await put_grant(env, "admin", "bob", "Book.Other", True)
+    resp = await env.client.get(
+        ME, params={"names": ["Book.Other", "Book.Books"]}, headers=as_("bob")
+    )
+    assert resp.json() == {"Book.Other": True, "Book.Books": False}
+    assert resp.headers["cache-control"] == "private, no-store"
+    bad = await env.client.get(ME, params={"names": ["Book.Other", "Nope"]}, headers=as_("bob"))
+    assert bad.status_code == 422
+
+
+async def test_me_second_call_makes_no_grant_queries_with_cache(
+    make_env: Callable[..., Any],
+) -> None:
+    env: Env = await make_env(cache=InMemoryPermissionCache(ttl=60))
+    await put_grant(env, "admin", "bob", "Book.Other", True)
+    statements: list[str] = []
+    async with env.sessions() as session:
+        engine = session.get_bind()
+
+    @event.listens_for(engine, "before_cursor_execute")
+    def _count(conn: Any, cursor: Any, statement: str, *args: Any) -> None:
+        statements.append(statement)
+
+    first = await env.client.get(ME, headers=as_("bob"))
+    assert first.json() == {"granted": ["Book.Other"]}
+    assert any("perm_grants" in s for s in statements)
+    statements.clear()
+    second = await env.client.get(ME, headers=as_("bob"))
+    assert second.json() == first.json()
+    assert not any("perm_grants" in s for s in statements)
