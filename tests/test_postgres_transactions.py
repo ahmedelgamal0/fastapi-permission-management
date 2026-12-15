@@ -55,3 +55,31 @@ async def test_duplicate_add_inside_a_transaction_keeps_it_usable(
             assert sorted(g.name for g in stored) == ["Book.Books", "Book.Other"]
             roles = await handle.backend.role_store(ctx).list(None)
             assert [r.name for r in roles] == ["after-violation"]
+
+
+@pytest.mark.parametrize("name", list(BACKEND_PRECHECKS))
+async def test_duplicate_role_update_inside_a_transaction_keeps_it_usable(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def _free(*_: object, **__: object) -> bool:
+        return False
+
+    async with BACKENDS[name]() as handle:
+        async with handle.open_ctx() as ctx:
+            roles = handle.backend.role_store(ctx)
+            await roles.add(Role(name="alpha"))
+            beta = await roles.add(Role(name="beta"))
+
+            # Simulate losing a race: the name pre-check says "free", so the UPDATE really runs
+            # and violates the unique constraint (which aborts a PostgreSQL transaction).
+            with monkeypatch.context() as patch:
+                patch.setattr(type(roles), "_name_taken", _free)
+                with pytest.raises(ValueError, match="already exists"):
+                    await roles.update(Role(name="alpha", id=beta.id))
+
+            # The transaction still works and keeps what it wrote before the violation.
+            await roles.add(Role(name="gamma"))
+            await handle.backend.commit(ctx)
+        async with handle.open_ctx() as ctx:
+            stored = await handle.backend.role_store(ctx).list(None)
+            assert [r.name for r in stored] == ["alpha", "beta", "gamma"]

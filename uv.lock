@@ -1104,7 +1104,7 @@ requires-dist = [
     { name = "redis", marker = "extra == 'redis'", specifier = ">=5" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0" },
     { name = "sqlalchemy", extras = ["asyncio"], marker = "extra == 'sqlalchemy'", specifier = ">=2.0" },
-    { name = "tortoise-orm", marker = "extra == 'tortoise'", specifier = ">=0.21" },
+    { name = "tortoise-orm", marker = "extra == 'tortoise'", specifier = ">=0.21,<2" },
 ]
 provides-extras = ["beanie", "fastapi-users", "piccolo", "redis", "sqlalchemy", "tortoise"]
 

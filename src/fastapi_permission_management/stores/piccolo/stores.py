@@ -245,15 +245,18 @@ class PiccoloRoleStore(_Base):
             raise
         return _copy_role(role)
 
+    async def _name_taken(self, unique_key: str, exclude_id: str) -> bool:
+        return bool(
+            await RoleTable.exists()
+            .where(RoleTable.unique_key == unique_key, RoleTable.id != exclude_id)
+            .run()
+        )
+
     async def update(self, role: Role) -> Role:
         if not await RoleTable.exists().where(RoleTable.id == role.id).run():
             raise KeyError(role.id)
         key = role_unique_key(role.name, role.tenant_id)
-        if (
-            await RoleTable.exists()
-            .where(RoleTable.unique_key == key, RoleTable.id != role.id)
-            .run()
-        ):
+        if await self._name_taken(key, role.id):
             raise ValueError(f"Role {role.name!r} already exists.")
         try:
             async with _savepoint():

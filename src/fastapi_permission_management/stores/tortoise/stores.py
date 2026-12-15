@@ -32,7 +32,13 @@ class _Base:
         return self._session.connection if self._session is not None else None
 
     def _savepoint(self) -> AbstractAsyncContextManager[Any]:
-        """A SAVEPOINT in the session's transaction; nothing to wrap when there is none."""
+        """A SAVEPOINT in the session's transaction; nothing to wrap when there is none.
+
+        Tortoise has no public savepoint API, so this uses the private
+        ``BaseDBAsyncClient._in_transaction`` (nested use creates a SAVEPOINT). It is verified
+        on tortoise-orm 1.x; ``pyproject.toml`` caps the range at ``<2`` and
+        ``tests/test_tortoise_private_api.py`` fails loudly if the attribute disappears.
+        """
         db = self._db
         if db is None:
             return nullcontext()

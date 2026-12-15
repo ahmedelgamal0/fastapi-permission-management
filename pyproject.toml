@@ -47,7 +47,8 @@ beanie = [
     "beanie>=1.26",
 ]
 tortoise = [
-    "tortoise-orm>=0.21",
+    # Upper bound: the store uses the private ``_in_transaction`` (TortoiseStore._savepoint).
+    "tortoise-orm>=0.21,<2",
 ]
 piccolo = [
     "piccolo[sqlite]>=1.0",
