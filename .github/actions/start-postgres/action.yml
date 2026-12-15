@@ -9,10 +9,15 @@ runs:
       run: |
         docker run -d --name postgres -p 5432:5432 \
           -e POSTGRES_USER=fpm -e POSTGRES_PASSWORD=fpm -e POSTGRES_DB=fpm postgres:16 >/dev/null
-        for i in $(seq 1 60); do
-          docker exec postgres pg_isready -U fpm -d fpm >/dev/null 2>&1 && break
+        # The image runs a temporary init server (Unix socket only), then restarts. A plain
+        # pg_isready can pass against that temporary server, so wait for a real query over TCP.
+        ready=""
+        for i in $(seq 1 90); do
+          if docker exec postgres psql -h 127.0.0.1 -U fpm -d fpm -tAc "select 1" >/dev/null 2>&1; then
+            ready=1; break
+          fi
           sleep 1
         done
-        docker exec postgres psql -U fpm -d fpm -c "select 1" >/dev/null
+        if [ -z "$ready" ]; then docker logs postgres | tail -50; echo "::error::PostgreSQL did not become ready"; exit 1; fi
         echo "POSTGRES_URL=postgresql+asyncpg://fpm:fpm@localhost:5432/fpm" >> "$GITHUB_ENV"
         echo "PostgreSQL is ready; POSTGRES_URL exported."
