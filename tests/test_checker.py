@@ -10,6 +10,7 @@ from fastapi_permission_management import (
     CurrentPrincipal,
     InMemoryPermissionCache,
     InMemoryPermissionGrantStore,
+    InMemoryRoleStore,
     InMemoryUserRoleStore,
     MultiTenancySide,
     PermissionChecker,
@@ -21,6 +22,7 @@ from fastapi_permission_management import (
     PermissionNotDefinedError,
     PermissionValueProvider,
     RedisPermissionCache,
+    Role,
     RolePermissionValueProvider,
     UserPermissionValueProvider,
 )
@@ -154,12 +156,14 @@ async def test_role_source(defs: PermissionDefinitionManager) -> None:
     store = InMemoryPermissionGrantStore()
     user_roles = InMemoryUserRoleStore()
     await user_roles.set_roles("u1", None, ["stored"])
+    roles = InMemoryRoleStore()
+    await roles.add(Role(name="stored"))
     await grant(store, "Book.Other", p="R", key="stored")
     await grant(store, "Book.Books", p="R", key="claimed")
     p = CurrentPrincipal(user_id="u1", roles=["claimed"])
 
     async def check(source: Any, name: str) -> bool:
-        provider = RolePermissionValueProvider(store, user_roles, role_source=source)
+        provider = RolePermissionValueProvider(store, user_roles, roles, role_source=source)
         return await PermissionChecker(defs, [provider]).is_granted(p, name)
 
     assert await check("principal", "Book.Books") and not await check("principal", "Book.Other")
@@ -167,10 +171,39 @@ async def test_role_source(defs: PermissionDefinitionManager) -> None:
     assert await check("both", "Book.Other") and await check("both", "Book.Books")
 
 
+async def test_store_assigned_role_without_a_role_grants_nothing(
+    defs: PermissionDefinitionManager,
+) -> None:
+    store = InMemoryPermissionGrantStore()
+    user_roles = InMemoryUserRoleStore()
+    roles = InMemoryRoleStore()
+    await roles.add(
+        Role(name="elsewhere", tenant_id="a")
+    )  # same name, other tenant: not a role here
+    await user_roles.set_roles("u1", None, ["orphan", "elsewhere"])
+    await grant(store, "Book.Other", p="R", key="orphan")
+    await grant(store, "Book.Other", p="R", key="elsewhere")
+    user = CurrentPrincipal(user_id="u1", roles=["claimed"])
+    await grant(store, "Book.Books", p="R", key="claimed")
+
+    for source in ("store", "both"):
+        provider = RolePermissionValueProvider(store, user_roles, roles, role_source=source)  # type: ignore[arg-type]
+        checker = PermissionChecker(defs, [provider])
+        assert not await checker.is_granted(user, "Book.Other")
+        # Principal-sourced roles need no role row.
+        assert await checker.is_granted(user, "Book.Books") is (source == "both")
+
+    await roles.add(Role(name="orphan"))  # repaired: the role exists again
+    provider = RolePermissionValueProvider(store, user_roles, roles, role_source="store")
+    assert await PermissionChecker(defs, [provider]).is_granted(user, "Book.Other")
+
+
 def test_role_provider_validation() -> None:
     store = InMemoryPermissionGrantStore()
     with pytest.raises(ValueError):
         RolePermissionValueProvider(store, role_source="store")
+    with pytest.raises(ValueError):
+        RolePermissionValueProvider(store, InMemoryUserRoleStore(), role_source="store")
     with pytest.raises(ValueError):
         RolePermissionValueProvider(store, role_source="bogus")  # type: ignore[arg-type]
 

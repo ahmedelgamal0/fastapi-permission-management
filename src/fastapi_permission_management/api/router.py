@@ -245,8 +245,10 @@ def get_permissions_router(role_source: RoleSource = "principal") -> APIRouter:
                         status.HTTP_409_CONFLICT, f"Role {body.name!r} already exists."
                     )
                 # Grants and assignments are keyed by name: move both first and rename the role
-                # last. Without transactions a failure midway then leaves the role under its old
-                # name (fails closed), never members of a name that no role has.
+                # last. Without transactions a failure midway can leave grants and members under
+                # the new name while only the old role exists. That grants nothing (the role
+                # provider ignores store-assigned names without a role) and re-running the
+                # rename repairs it.
                 keys = {(ROLE_PROVIDER, old_name), (ROLE_PROVIDER, body.name)}
                 manager = module.create_manager(session)
                 for info in await manager.get_all(ROLE_PROVIDER, old_name, tenant_id):

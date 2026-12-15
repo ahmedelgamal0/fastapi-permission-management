@@ -181,6 +181,16 @@ class SqlAlchemyRoleStore:
         row = result.scalars().first()
         return _to_role(row) if row else None
 
+    async def get_existing_names(self, names: Collection[str], tenant_id: str | None) -> set[str]:
+        if not names:
+            return set()
+        result = await self._session.execute(
+            select(RoleModel.name).where(
+                RoleModel.name.in_(list(names)), _tenant_is(RoleModel.tenant_id, tenant_id)
+            )
+        )
+        return set(result.scalars())
+
     async def list_default(self, tenant_id: str | None) -> list[Role]:
         result = await self._session.execute(
             select(RoleModel)

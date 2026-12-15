@@ -189,6 +189,17 @@ class PiccoloRoleStore(_Base):
     async def get_by_name(self, name: str, tenant_id: str | None) -> Role | None:
         return await self._one(RoleTable.unique_key == role_unique_key(name, tenant_id))
 
+    async def get_existing_names(self, names: Collection[str], tenant_id: str | None) -> set[str]:
+        if not names:
+            return set()
+        rows = (
+            await RoleTable.select(RoleTable.name)
+            .where(RoleTable.tenant_key == tenant_key(tenant_id))
+            .where(RoleTable.name.is_in(list(names)))
+            .run()
+        )
+        return {r["name"] for r in rows}
+
     async def list_default(self, tenant_id: str | None) -> list[Role]:
         rows = (
             await RoleTable.select()

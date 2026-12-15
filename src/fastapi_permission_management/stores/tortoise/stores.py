@@ -152,6 +152,12 @@ class TortoiseRoleStore(_Base):
         row = await self._roles(name=name, tenant_key=tenant_key(tenant_id)).first()
         return _to_role(row) if row else None
 
+    async def get_existing_names(self, names: Collection[str], tenant_id: str | None) -> set[str]:
+        if not names:
+            return set()
+        query = self._roles(name__in=list(names), tenant_key=tenant_key(tenant_id))
+        return set(await query.values_list("name", flat=True))
+
     async def list_default(self, tenant_id: str | None) -> list[Role]:
         query = self._roles(is_default=True, tenant_key=tenant_key(tenant_id))
         return [_to_role(r) for r in await query.order_by("name")]

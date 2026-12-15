@@ -146,7 +146,10 @@ class PermissionsModule:
         return [
             UserPermissionValueProvider(grants),
             RolePermissionValueProvider(
-                grants, self.backend.user_role_store(session), role_source=self.role_source
+                grants,
+                self.backend.user_role_store(session),
+                self.backend.role_store(session),
+                role_source=self.role_source,
             ),
             ClientPermissionValueProvider(grants),
         ]

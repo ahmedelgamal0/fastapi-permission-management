@@ -32,6 +32,7 @@ from fastapi_permission_management import (
     PermissionManagementPermissionNames,
     PermissionsModule,
     Role,
+    RolePermissionValueProvider,
     SqlAlchemyBackend,
     StorageBackend,
     require_permission,
@@ -654,6 +655,50 @@ class BackendContract:
             assert await store.get_roles("u1", None) == []
             assert await store.get_roles("u1", "a") == ["tenant-role"]
             await handle.backend.commit(ctx)
+
+    async def test_role_get_existing_names(self, handle: BackendHandle) -> None:
+        async with handle.open_ctx() as ctx:
+            roles = handle.backend.role_store(ctx)
+            await roles.add(Role(name="editor"))
+            await roles.add(Role(name="viewer"))
+            await roles.add(Role(name="tenant-only", tenant_id="a"))
+            await handle.backend.commit(ctx)
+        async with handle.open_ctx() as ctx:
+            roles = handle.backend.role_store(ctx)
+            names = ["editor", "ghost", "tenant-only"]
+            assert await roles.get_existing_names(names, None) == {"editor"}
+            assert await roles.get_existing_names(names, "a") == {"tenant-only"}
+            assert await roles.get_existing_names([], None) == set()
+
+    async def test_store_user_role_pointing_at_a_missing_role_grants_nothing(
+        self, handle: BackendHandle
+    ) -> None:
+        async with handle.open_ctx() as ctx:
+            backend = handle.backend
+            await backend.role_store(ctx).add(Role(name="real"))
+            await backend.user_role_store(ctx).set_roles("bob", None, ["real", "ghost"])
+            for role in ("real", "ghost"):
+                await backend.grant_store(ctx).add(PermissionGrant("A.B", "R", role, None))
+            await backend.commit(ctx)
+        async with handle.open_ctx() as ctx:
+            backend = handle.backend
+
+            def provider() -> RolePermissionValueProvider:
+                return RolePermissionValueProvider(
+                    backend.grant_store(ctx),
+                    backend.user_role_store(ctx),
+                    backend.role_store(ctx),
+                    role_source="store",
+                )
+
+            principal = CurrentPrincipal(user_id="bob")
+            assert await provider().get_provider_keys(principal) == ["real"]
+            # Deleting the role document alone (a half-finished delete) revokes the access.
+            real = await backend.role_store(ctx).get_by_name("real", None)
+            assert real is not None
+            await backend.role_store(ctx).delete(real.id)
+            assert await provider().get_provider_keys(principal) == []
+            await backend.commit(ctx)
 
     async def test_rename_role_when_some_users_already_hold_new_name(
         self, handle: BackendHandle
