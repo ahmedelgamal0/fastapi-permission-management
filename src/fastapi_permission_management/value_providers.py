@@ -9,7 +9,11 @@ from typing import ClassVar, Literal
 
 from fastapi_permission_management.cache import PermissionCache
 from fastapi_permission_management.principal import CurrentPrincipal
-from fastapi_permission_management.stores.base import PermissionGrantStore, UserRoleStore
+from fastapi_permission_management.stores.base import (
+    PermissionGrantStore,
+    RoleStore,
+    UserRoleStore,
+)
 
 USER_PROVIDER = "U"
 ROLE_PROVIDER = "R"
@@ -92,7 +96,13 @@ class ClientPermissionValueProvider(PermissionValueProvider):
 
 
 class RolePermissionValueProvider(PermissionValueProvider):
-    """Role names come from the principal, the user-role store, or both."""
+    """Role names come from the principal, the user-role store, or both.
+
+    Roles taken from the user-role store only count if a role of that name exists in the
+    principal's tenant (one batched lookup per check). An assignment left behind by a
+    half-finished rename or delete therefore grants nothing. Roles claimed by the principal
+    (e.g. JWT claims) are not checked: they often have no row in the role store.
+    """
 
     name = ROLE_PROVIDER
 
@@ -100,6 +110,7 @@ class RolePermissionValueProvider(PermissionValueProvider):
         self,
         grant_store: PermissionGrantStore,
         user_role_store: UserRoleStore | None = None,
+        role_store: RoleStore | None = None,
         *,
         role_source: RoleSource = "principal",
     ) -> None:
@@ -108,13 +119,24 @@ class RolePermissionValueProvider(PermissionValueProvider):
             raise ValueError(f"Invalid role_source {role_source!r}.")
         if role_source != "principal" and user_role_store is None:
             raise ValueError(f"role_source={role_source!r} requires a user_role_store.")
+        if role_source != "principal" and role_store is None:
+            raise ValueError(f"role_source={role_source!r} requires a role_store.")
         self._user_roles = user_role_store
+        self._role_store = role_store
         self._role_source = role_source
 
     async def get_provider_keys(self, principal: CurrentPrincipal) -> list[str]:
         roles: list[str] = []
         if self._role_source in ("principal", "both"):
             roles.extend(principal.roles)
-        if self._role_source in ("store", "both") and principal.user_id and self._user_roles:
-            roles.extend(await self._user_roles.get_roles(principal.user_id, principal.tenant_id))
+        if (
+            self._role_source in ("store", "both")
+            and principal.user_id
+            and self._user_roles
+            and self._role_store
+        ):
+            assigned = await self._user_roles.get_roles(principal.user_id, principal.tenant_id)
+            if assigned:
+                existing = await self._role_store.get_existing_names(assigned, principal.tenant_id)
+                roles.extend(r for r in assigned if r in existing)
         return list(dict.fromkeys(roles))

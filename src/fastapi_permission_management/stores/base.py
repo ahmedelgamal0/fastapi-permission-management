@@ -76,6 +76,10 @@ class RoleStore(Protocol):
 
     async def get_by_name(self, name: str, tenant_id: str | None) -> Role | None: ...
 
+    async def get_existing_names(self, names: Collection[str], tenant_id: str | None) -> set[str]:
+        """Bulk lookup: the subset of ``names`` that are roles in this tenant."""
+        ...
+
     async def list_default(self, tenant_id: str | None) -> list[Role]:
         """Roles flagged ``is_default`` in this tenant, ordered by name."""
         ...

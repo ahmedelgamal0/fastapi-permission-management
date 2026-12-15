@@ -84,20 +84,33 @@ perms = setup_permissions(
 anything uncommitted when the request ends is aborted. Writes in your own routes join the
 transaction only if you pass `session=session` to Beanie calls.
 
+!!! warning "`transaction_session` on a standalone MongoDB"
+    Transactions are not supported on a standalone (non-replica-set) server. `transaction_session`
+    itself opens without error; the **first operation** inside the session fails with
+    `pymongo.errors.OperationFailure` ("Transaction numbers are only allowed on a replica set
+    member or mongos"). Through the management API that surfaces as a `500` on the first request.
+    Fix it by running a replica set (a single-node one is enough for development, e.g.
+    `mongod --replSet rs0` followed by `rs.initiate()`; add `directConnection=true` to the URL
+    when connecting to it from outside), or drop `session_dependency` and use the no-transaction
+    mode below.
+
 **Without a transaction (standalone server).** Omit `session_dependency`. Every write is applied
 immediately, `commit` does nothing and **`rollback` cannot undo anything**. The weaker guarantee:
-a failure in the middle of a multi-step request leaves the earlier steps applied. To keep that
-safe the router orders writes so a role's members are never left pointing at a role that no
-longer exists:
+a failure in the middle of a multi-step request leaves the earlier steps applied. That can leave
+names inconsistent (members or grants under a name that no role document has), but never extra
+access: the role provider only counts roles assigned through the store if a role of that name
+exists in the tenant, so such leftovers grant nothing. The router orders writes to keep the
+damage small:
 
 - **Delete a role:** its grants and members are removed first, the role last. A failure leaves a
-  role with fewer members, never members of a deleted role.
+  role with fewer members.
 - **Rename a role:** name clashes are rejected first, then grants (each revoked from the old
   name before it is granted to the new one) and members move to the new name, and the role
-  document is renamed last. A failure midway leaves the role under its old name with some grants
-  or members already moved. That fails closed: access is lost, never gained, because nothing
-  points at a role that no longer exists and the new name has no role document yet. Check the
-  role's grants and members after a failed rename. If that matters to you, use a replica set.
+  document is renamed last. A failure midway can leave members and grants under the new name
+  while only the role with the old name exists. Those members get no permissions from either
+  name until it is repaired, and they do not show up under the role in the management API.
+  Re-run the rename (the same `PUT /roles/{id}`) to finish it, or reassign the members' roles.
+  If you need all-or-nothing, use a replica set.
 - **`PUT /users/{id}/roles` (`set_roles`):** without a session it is delete-then-insert. A
   failure between the two leaves the user with fewer roles (possibly none), which fails closed.
   Re-send the request to repair it.

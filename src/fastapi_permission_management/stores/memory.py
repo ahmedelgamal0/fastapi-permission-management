@@ -105,6 +105,10 @@ class InMemoryRoleStore:
                 return copy.copy(role)
         return None
 
+    async def get_existing_names(self, names: Collection[str], tenant_id: str | None) -> set[str]:
+        wanted = set(names)
+        return {r.name for r in self._roles.values() if r.tenant_id == tenant_id} & wanted
+
     async def list_default(self, tenant_id: str | None) -> list[Role]:
         return [r for r in await self.list(tenant_id) if r.is_default]
 

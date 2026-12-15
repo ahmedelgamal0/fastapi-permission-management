@@ -158,6 +158,14 @@ class BeanieRoleStore:
         )
         return _to_role(doc) if doc else None
 
+    async def get_existing_names(self, names: Collection[str], tenant_id: str | None) -> set[str]:
+        if not names:
+            return set()
+        docs = await RoleDocument.find(
+            {"name": {"$in": list(names)}, "tenant_id": tenant_id}, session=self._session
+        ).to_list()
+        return {d.name for d in docs}
+
     async def list_default(self, tenant_id: str | None) -> list[Role]:
         docs = await (
             RoleDocument.find({"is_default": True, "tenant_id": tenant_id}, session=self._session)

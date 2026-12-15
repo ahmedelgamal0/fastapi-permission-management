@@ -97,7 +97,7 @@ app.include_router(perms.router, prefix="/api/permission-management")   # option
 
 @app.post("/books", dependencies=[Depends(require_permission("BookStore.Books.Create"))])
 ```
-- Roles come from **either** the principal's roles (from a JWT claim) **or** the package's `perm_user_roles` table. This is chosen with `role_source="principal" | "store" | "both"`, so apps that already have roles keep them.
+- Roles come from **either** the principal's roles (from a JWT claim) **or** the package's `perm_user_roles` table. This is chosen with `role_source="principal" | "store" | "both"`, so apps that already have roles keep them. Role names read from the store only count if a role of that name exists in the principal's tenant (one batched `RoleStore.get_existing_names` per check), so a half-finished rename or delete on a backend without transactions grants nothing. Principal roles are not checked.
 - `checker.is_granted()` can be used inside service code for conditional UI flags or data filtering.
 
 **3. Evaluation rules (match ABP)**
