@@ -64,6 +64,16 @@ class PermissionChecker:
             n: eligible[n] and all(decided.get(d.name, False) for d in chains[n]) for n in requested
         }
 
+    async def get_granted_names(self, principal: CurrentPrincipal) -> set[str]:
+        """Every defined permission that is granted to ``principal``.
+
+        Built on :meth:`is_granted_many` over all definitions, so the cache is used and
+        every rule (enabled, tenancy side, parent, prohibition, orphaned roles) applies.
+        """
+        names = [d.name for d in self._definitions.get_all()]
+        results = await self.is_granted_many(principal, names)
+        return {n for n, granted in results.items() if granted}
+
     @staticmethod
     def _chain(definition: PermissionDefinition) -> list[PermissionDefinition]:
         chain: list[PermissionDefinition] = []

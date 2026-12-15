@@ -1,14 +1,15 @@
-"""Shows permission flags for a frontend (``is_granted_many``) and checks inside a route.
+"""Shows the built-in permission flags endpoint for a frontend and checks inside a route.
 
 Run:  uvicorn examples.06_ui_flags:app --reload
 
-``GET /me/permissions`` returns ``{"BookStore.Books.Create": true, ...}`` so a UI can show or
-hide buttons. Header auth is for demos only: ``X-User`` and ``X-Roles``.
+``GET /api/permissions/me`` returns ``{"granted": ["BookStore.Books", ...]}`` so a UI can show
+or hide buttons; ``?names=...`` returns ``{"BookStore.Books.Create": true}`` for just those
+names. Header auth is for demos only: ``X-User`` and ``X-Roles``.
 
 Try it:
-  curl -i localhost:8000/me/permissions                                       # 401
-  curl -i -H "X-User: rita" -H "X-Roles: reader" localhost:8000/me/permissions   # 200 Create=false
-  curl -i -H "X-User: lee" -H "X-Roles: librarian" localhost:8000/me/permissions # 200 Create=true
+  curl -i localhost:8000/api/permissions/me                                       # 401
+  curl -i -H "X-User: rita" -H "X-Roles: reader" localhost:8000/api/permissions/me   # no Create
+  curl -i -H "X-User: lee" -H "X-Roles: librarian" localhost:8000/api/permissions/me # has Create
   curl -i -H "X-User: rita" -H "X-Roles: reader" localhost:8000/books            # 200 no notes
   curl -i -H "X-User: root" -H "X-Roles: admin" localhost:8000/books             # 200 with notes
 """
@@ -90,12 +91,9 @@ perms = setup_permissions(
 )
 
 
-@app.get("/me/permissions")
-async def my_permissions(
-    principal: CurrentPrincipal = Depends(require_login),
-    checker: PermissionChecker = Depends(get_permission_checker),
-) -> dict[str, bool]:
-    return await checker.is_granted_many(principal, [BOOKS, CREATE, DELETE])  # one batched query
+# Built-in endpoint for frontends: GET /api/permissions/me and
+# GET /api/permissions/me?names=BookStore.Books.Create. It needs only a logged-in principal.
+app.include_router(perms.router, prefix="/api")
 
 
 @app.get("/books")

@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 
 from fastapi_permission_management.api.permissions import PermissionManagementPermissionNames
 from fastapi_permission_management.api.schemas import (
+    GrantedPermissionsDto,
     GrantedProviderDto,
     PermissionGrantInfoDto,
     PermissionGroupDto,
@@ -23,7 +24,12 @@ from fastapi_permission_management.api.schemas import (
     UserRolesDto,
 )
 from fastapi_permission_management.checker import _side_matches
-from fastapi_permission_management.dependencies import _session_placeholder, require_permission
+from fastapi_permission_management.dependencies import (
+    _is_authenticated,
+    _principal_placeholder,
+    _session_placeholder,
+    require_permission,
+)
 from fastapi_permission_management.exceptions import (
     PermissionNotDefinedError,
     PermissionSideMismatchError,
@@ -154,6 +160,31 @@ def get_permissions_router(role_source: RoleSource = "principal") -> APIRouter:
         return PermissionListResultDto(
             provider_name=provider_name, provider_key=provider_key, groups=groups
         )
+
+    @router.get(
+        "/permissions/me",
+        response_model=GrantedPermissionsDto | dict[str, bool],
+        tags=perm_tag,
+    )
+    async def get_my_permissions(
+        request: Request,
+        response: Response,
+        names: list[str] | None = Query(default=None),  # noqa: B008
+        principal: CurrentPrincipal | None = Depends(_principal_placeholder),
+        session: Any = Depends(_session_placeholder),
+    ) -> GrantedPermissionsDto | dict[str, bool]:
+        """The calling principal's granted permissions; needs only authentication."""
+        if principal is None or not _is_authenticated(principal):
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated.")
+        response.headers["Cache-Control"] = "private, no-store"
+        module = _module(request)
+        checker = module.create_checker(session)
+        if names is None:
+            return GrantedPermissionsDto(granted=sorted(await checker.get_granted_names(principal)))
+        try:
+            return await checker.is_granted_many(principal, names)
+        except PermissionNotDefinedError as exc:
+            raise HTTPException(422, str(exc)) from exc
 
     @router.put("/permissions", status_code=status.HTTP_204_NO_CONTENT, tags=perm_tag)
     async def update_permissions(
