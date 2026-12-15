@@ -37,6 +37,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - uses: ./.github/actions/start-mongodb # MongoDB tests (Beanie backend)
+      - uses: ./.github/actions/start-postgres # PostgreSQL tests (SQL backends)
       - run: uv sync --all-extras
       - run: uv run pytest # MONGODB_URL comes from start-mongodb; Mongo tests skip without it
 

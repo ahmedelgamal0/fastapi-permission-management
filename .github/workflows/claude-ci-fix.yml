@@ -47,6 +47,8 @@ jobs:
       # From main: the checked-out PR branch may predate this action.
       - uses: ahmedelgamal0/fastapi-permission-management/.github/actions/start-mongodb@main
         if: steps.budget.outputs.attempts < 3
+      - uses: ahmedelgamal0/fastapi-permission-management/.github/actions/start-postgres@main
+        if: steps.budget.outputs.attempts < 3
       - uses: astral-sh/setup-uv@v6
         if: steps.budget.outputs.attempts < 3
       - if: steps.budget.outputs.attempts < 3
