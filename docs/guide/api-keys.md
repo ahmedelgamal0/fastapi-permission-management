@@ -117,7 +117,8 @@ tenant (another tenant's key id is a 404).
 - **Roles.** A new key's `roles` must be a subset of the creator's own effective roles in that
   tenant (read according to `role_source`). Otherwise: **403** naming the offending roles. A
   creator who also holds `PermissionManagement.Roles.Update` may use any existing role of the
-  tenant; a role that does not exist is a **422**.
+  tenant; a role that does not exist is a **422**. With `role_source="principal"` roles live
+  in tokens, not the store, so existence is not checked there.
 - **`client_id`.** Omit it to get a fresh, grant-free one. A supplied `client_id` that already
   has grants (provider `C`) or belongs to another active (not revoked, not expired) key in the
   tenant is refused with **409**, so a key cannot take over an existing client's permissions,
@@ -130,6 +131,10 @@ tenant (another tenant's key id is a 404).
 See [`examples/14_api_keys.py`](../../examples/14_api_keys.py): create, grant, call, revoke.
 
 ## Roles for clients
+
+> **Warning:** a key's `roles` have **no effect** with `role_source="store"`. Roles are then
+> read only from the user-role store, which has no entries for clients, so the key gets only
+> its direct `C` grants. Use `"principal"` or `"both"` if keys should carry roles.
 
 A key's principal may carry `roles` (for example `["integration"]`): from `roles=` in mode A, or
 from the key's `roles` in mode B. They work with `role_source="principal"` and `"both"`; with

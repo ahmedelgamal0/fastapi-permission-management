@@ -121,12 +121,16 @@ async def _authorize_new_key(
                 status.HTTP_403_FORBIDDEN,
                 "Cannot give a key roles you do not hold: " + ", ".join(foreign) + ".",
             )
-        role_store = module.create_role_store(session)
-        unknown = [r for r in foreign if await role_store.get_by_name(r, tenant_id) is None]
-        if unknown:
-            raise HTTPException(
-                status.HTTP_422_UNPROCESSABLE_ENTITY, "Unknown roles: " + ", ".join(unknown) + "."
-            )
+        # Roles may live only in tokens with role_source="principal": the store knows nothing
+        # about them, so existence can only be checked when the store is a role source.
+        if module.role_source in ("store", "both"):
+            role_store = module.create_role_store(session)
+            unknown = [r for r in foreign if await role_store.get_by_name(r, tenant_id) is None]
+            if unknown:
+                raise HTTPException(
+                    status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    "Unknown roles: " + ", ".join(unknown) + ".",
+                )
 
     if body.client_id is not None and not can[_N.GRANTS]:
         grants = await module.backend.grant_store(session).get_grants(
