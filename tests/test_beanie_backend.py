@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import subprocess
 import sys
 import textwrap
 from collections.abc import AsyncIterator
 from typing import Any
 
+import httpx
 import pytest
 from backend_conformance import beanie_database
 from pymongo.errors import DuplicateKeyError
@@ -84,6 +86,88 @@ async def test_store_level_duplicate_is_a_value_error_and_grants_are_idempotent(
     assert await grants.add(grant) is True
     assert await grants.add(grant) is False
     assert await PermissionGrantDocument.find({}).count() == 1
+
+
+async def test_concurrent_grant_adds_return_exactly_one_true(db: tuple[Any, Any]) -> None:
+    backend = BeanieBackend()
+    grant = PermissionGrant("A.B", "R", "editor", None)
+    results = await asyncio.gather(
+        backend.grant_store(None).add(grant), backend.grant_store(None).add(grant)
+    )
+    assert sorted(results) == [False, True]
+    assert await PermissionGrantDocument.find({}).count() == 1
+
+
+async def _rename_that_fails_on_the_last_step(monkeypatch: pytest.MonkeyPatch) -> BeanieBackend:
+    """Rename role ``old`` -> ``new`` through the router without a session; the final step (the
+    role document update) raises. ``bob`` is a member of ``old``, which holds ``Book.Read``."""
+    from fastapi import FastAPI
+
+    from fastapi_permission_management import (
+        CurrentPrincipal,
+        PermissionDefinitionContext,
+        PermissionDefinitionProvider,
+        setup_permissions,
+    )
+    from fastapi_permission_management import PermissionManagementPermissionNames as N
+    from fastapi_permission_management.stores.beanie.stores import BeanieRoleStore
+
+    class Perms(PermissionDefinitionProvider):
+        def define(self, ctx: PermissionDefinitionContext) -> None:
+            ctx.add_group("Book").add_permission("Book.Read")
+
+    async def admin() -> CurrentPrincipal:
+        return CurrentPrincipal(user_id="admin", tenant_id=None)
+
+    backend = BeanieBackend()
+    app = FastAPI()
+    module = setup_permissions(
+        app, providers=[Perms()], principal_dependency=admin, backend=backend
+    )
+    app.include_router(module.router, prefix="/api")
+    manager = module.create_manager(None)
+    for name in (N.ROLES, N.ROLES_UPDATE, N.GRANTS):
+        await manager.grant(name, "U", "admin", None)
+    role = await backend.role_store(None).add(Role(name="old"))
+    await manager.grant("Book.Read", "R", "old", None)
+    await backend.user_role_store(None).set_roles("bob", None, ["old"])
+
+    async def boom(self: BeanieRoleStore, role: Role) -> Role:
+        raise RuntimeError("database went away")
+
+    monkeypatch.setattr(BeanieRoleStore, "update", boom)
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+        resp = await client.put(
+            f"/api/roles/{role.id}",
+            json={"name": "new", "is_default": False, "is_public": False},
+        )
+    assert resp.status_code == 500
+    return backend
+
+
+async def test_failed_rename_without_transactions_keeps_the_old_role_name(
+    db: tuple[Any, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backend = await _rename_that_fails_on_the_last_step(monkeypatch)
+    assert [r.name for r in await backend.role_store(None).list(None)] == ["old"]
+    # Grants and members moved with the name, so access is neither lost nor gained.
+    assert await backend.user_role_store(None).get_roles("bob", None) == ["new"]
+    assert await backend.grant_store(None).is_granted("Book.Read", "R", "new", None)
+    assert not await backend.grant_store(None).is_granted("Book.Read", "R", "old", None)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="#42: members are moved to the new name before the role document is renamed, so a "
+    "failed rename leaves them on a name with no role document (see PR description)",
+)
+async def test_failed_rename_leaves_no_member_on_a_missing_role(
+    db: tuple[Any, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backend = await _rename_that_fails_on_the_last_step(monkeypatch)
+    names = {r.name for r in await backend.role_store(None).list(None)}
+    assert set(await backend.user_role_store(None).get_roles("bob", None)) <= names
 
 
 async def test_rename_merges_with_users_who_already_hold_the_new_name(

@@ -84,6 +84,16 @@ perms = setup_permissions(
 anything uncommitted when the request ends is aborted. Writes in your own routes join the
 transaction only if you pass `session=session` to Beanie calls.
 
+!!! warning "`transaction_session` on a standalone MongoDB"
+    Transactions are not supported on a standalone (non-replica-set) server. `transaction_session`
+    itself opens without error; the **first operation** inside the session fails with
+    `pymongo.errors.OperationFailure` ("Transaction numbers are only allowed on a replica set
+    member or mongos"). Through the management API that surfaces as a `500` on the first request.
+    Fix it by running a replica set (a single-node one is enough for development, e.g.
+    `mongod --replSet rs0` followed by `rs.initiate()`; add `directConnection=true` to the URL
+    when connecting to it from outside), or drop `session_dependency` and use the no-transaction
+    mode below.
+
 **Without a transaction (standalone server).** Omit `session_dependency`. Every write is applied
 immediately, `commit` does nothing and **`rollback` cannot undo anything**. The weaker guarantee:
 a failure in the middle of a multi-step request leaves the earlier steps applied. To keep that
