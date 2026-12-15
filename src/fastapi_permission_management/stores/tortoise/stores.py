@@ -8,7 +8,8 @@ and are applied immediately.
 from __future__ import annotations
 
 from collections.abc import Collection
-from typing import Any
+from contextlib import AbstractAsyncContextManager, nullcontext
+from typing import Any, cast
 
 from tortoise.exceptions import IntegrityError
 
@@ -29,6 +30,13 @@ class _Base:
     def _db(self) -> Any:
         """The transaction's connection (it changes after commit), or ``None``."""
         return self._session.connection if self._session is not None else None
+
+    def _savepoint(self) -> AbstractAsyncContextManager[Any]:
+        """A SAVEPOINT in the session's transaction; nothing to wrap when there is none."""
+        db = self._db
+        if db is None:
+            return nullcontext()
+        return cast("AbstractAsyncContextManager[Any]", db._in_transaction())
 
 
 class TortoisePermissionGrantStore(_Base):
@@ -73,19 +81,25 @@ class TortoisePermissionGrantStore(_Base):
         found = await query.filter(name__in=list(names)).values_list("name", flat=True)
         return set(found)
 
+    async def _exists(self, grant: PermissionGrant) -> bool:
+        return bool(await self._match(grant).exists())
+
     async def add(self, grant: PermissionGrant) -> bool:
-        if await self._match(grant).exists():
+        if await self._exists(grant):
             return False
         try:
-            await PermissionGrantModel.create(
-                name=grant.name,
-                provider_name=grant.provider_name,
-                provider_key=grant.provider_key,
-                tenant_id=grant.tenant_id,
-                tenant_key=tenant_key(grant.tenant_id),
-                using_db=self._db,
-            )
-        except IntegrityError:  # a concurrent insert won; note it may poison an open transaction
+            # SAVEPOINT: on PostgreSQL a failed statement aborts the whole open transaction, so
+            # a concurrent insert must only undo this insert (a no-op wrapper without a session).
+            async with self._savepoint():
+                await PermissionGrantModel.create(
+                    name=grant.name,
+                    provider_name=grant.provider_name,
+                    provider_key=grant.provider_key,
+                    tenant_id=grant.tenant_id,
+                    tenant_key=tenant_key(grant.tenant_id),
+                    using_db=self._db,
+                )
+        except IntegrityError:  # a concurrent insert won
             return False
         return True
 
@@ -152,16 +166,17 @@ class TortoiseRoleStore(_Base):
         ):
             raise ValueError(f"Role {role.name!r} already exists.")
         try:
-            await RoleModel.create(
-                id=role.id,
-                name=role.name,
-                tenant_id=role.tenant_id,
-                tenant_key=tenant_key(role.tenant_id),
-                is_static=role.is_static,
-                is_default=role.is_default,
-                is_public=role.is_public,
-                using_db=self._db,
-            )
+            async with self._savepoint():
+                await RoleModel.create(
+                    id=role.id,
+                    name=role.name,
+                    tenant_id=role.tenant_id,
+                    tenant_key=tenant_key(role.tenant_id),
+                    is_static=role.is_static,
+                    is_default=role.is_default,
+                    is_public=role.is_public,
+                    using_db=self._db,
+                )
         except IntegrityError as exc:
             raise ValueError(f"Role {role.name!r} already exists.") from exc
         return _copy_role(role)
@@ -179,7 +194,8 @@ class TortoiseRoleStore(_Base):
         row.is_default = role.is_default
         row.is_public = role.is_public
         try:
-            await row.save(using_db=self._db)
+            async with self._savepoint():
+                await row.save(using_db=self._db)
         except IntegrityError as exc:
             raise ValueError(f"Role {role.name!r} already exists.") from exc
         return _copy_role(role)

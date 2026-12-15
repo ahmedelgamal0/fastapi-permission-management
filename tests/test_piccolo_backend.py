@@ -9,7 +9,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
-from backend_conformance import piccolo_database
+from backend_conformance import piccolo_database, piccolo_postgres_database
 
 from fastapi_permission_management.stores import PermissionGrant, Role
 from fastapi_permission_management.stores.piccolo import (
@@ -89,6 +89,29 @@ async def test_unique_rules_hold_for_a_null_tenant(db: None) -> None:
     with pytest.raises(Exception) as err:
         await UserRoleTable.insert(user_role(None)).run()
     assert is_integrity_error(err.value)
+
+
+async def test_is_integrity_error_matches_the_real_asyncpg_errors() -> None:
+    async with piccolo_postgres_database():
+        row = RoleTable(
+            id="1",
+            name="editor",
+            tenant_key=tenant_key(None),
+            unique_key=role_unique_key("editor", None),
+        )
+        await RoleTable.insert(row).run()
+        duplicate = RoleTable(
+            id="2",
+            name="editor",
+            tenant_key=tenant_key(None),
+            unique_key=role_unique_key("editor", None),
+        )
+        with pytest.raises(Exception) as err:  # asyncpg.exceptions.UniqueViolationError
+            await RoleTable.insert(duplicate).run()
+        assert type(err.value).__name__ == "UniqueViolationError"
+        assert is_integrity_error(err.value)
+        # Other errors are not mistaken for one.
+        assert not is_integrity_error(RuntimeError("boom"))
 
 
 async def test_store_level_duplicates(db: None) -> None:

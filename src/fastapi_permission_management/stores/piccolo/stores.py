@@ -8,7 +8,8 @@ the other backends and ignored.
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import AsyncIterator, Collection
+from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi_permission_management.stores.base import PermissionGrant, Role
@@ -28,6 +29,26 @@ def is_integrity_error(exc: BaseException) -> bool:
     return any(
         "IntegrityError" in c.__name__ or "UniqueViolation" in c.__name__ for c in type(exc).__mro__
     )
+
+
+@asynccontextmanager
+async def _savepoint() -> AsyncIterator[None]:
+    """Run the block in a SAVEPOINT of the current transaction (a no-op outside one).
+
+    On PostgreSQL a failed statement aborts the whole transaction; rolling back to the
+    savepoint keeps it usable after an expected unique violation.
+    """
+    transaction = RoleTable._meta.db.current_transaction.get()
+    if transaction is None:
+        yield
+        return
+    savepoint = await transaction.savepoint()
+    try:
+        yield
+    except BaseException:
+        await savepoint.rollback_to()
+        raise
+    await savepoint.release()
 
 
 class _Base:
@@ -86,9 +107,14 @@ class PiccoloPermissionGrantStore(_Base):
         )
         return {r["name"] for r in rows}
 
+    async def _exists(self, key: str) -> bool:
+        return bool(
+            await PermissionGrantTable.exists().where(PermissionGrantTable.unique_key == key).run()
+        )
+
     async def add(self, grant: PermissionGrant) -> bool:
         key = self._key(grant)
-        if await PermissionGrantTable.exists().where(PermissionGrantTable.unique_key == key).run():
+        if await self._exists(key):
             return False
         row = PermissionGrantTable(
             name=grant.name,
@@ -99,9 +125,10 @@ class PiccoloPermissionGrantStore(_Base):
             unique_key=key,
         )
         try:
-            await PermissionGrantTable.insert(row).run()
+            async with _savepoint():
+                await PermissionGrantTable.insert(row).run()
         except Exception as exc:
-            # A concurrent insert won (note: it may poison an open transaction).
+            # A concurrent insert won.
             if is_integrity_error(exc):
                 return False
             raise
@@ -199,7 +226,8 @@ class PiccoloRoleStore(_Base):
             unique_key=key,
         )
         try:
-            await RoleTable.insert(row).run()
+            async with _savepoint():
+                await RoleTable.insert(row).run()
         except Exception as exc:
             if is_integrity_error(exc):
                 raise ValueError(f"Role {role.name!r} already exists.") from exc
@@ -217,21 +245,22 @@ class PiccoloRoleStore(_Base):
         ):
             raise ValueError(f"Role {role.name!r} already exists.")
         try:
-            await (
-                RoleTable.update(
-                    {
-                        RoleTable.name: role.name,
-                        RoleTable.tenant_id: role.tenant_id,
-                        RoleTable.tenant_key: tenant_key(role.tenant_id),
-                        RoleTable.is_static: role.is_static,
-                        RoleTable.is_default: role.is_default,
-                        RoleTable.is_public: role.is_public,
-                        RoleTable.unique_key: key,
-                    }
+            async with _savepoint():
+                await (
+                    RoleTable.update(
+                        {
+                            RoleTable.name: role.name,
+                            RoleTable.tenant_id: role.tenant_id,
+                            RoleTable.tenant_key: tenant_key(role.tenant_id),
+                            RoleTable.is_static: role.is_static,
+                            RoleTable.is_default: role.is_default,
+                            RoleTable.is_public: role.is_public,
+                            RoleTable.unique_key: key,
+                        }
+                    )
+                    .where(RoleTable.id == role.id)
+                    .run()
                 )
-                .where(RoleTable.id == role.id)
-                .run()
-            )
         except Exception as exc:
             if is_integrity_error(exc):
                 raise ValueError(f"Role {role.name!r} already exists.") from exc

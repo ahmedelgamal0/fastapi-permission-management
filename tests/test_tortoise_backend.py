@@ -88,6 +88,54 @@ async def test_rename_merges_with_users_who_already_hold_the_new_name(db: None) 
     assert await store.get_roles("u2", None) == ["new"]
 
 
+async def test_rename_role_is_tenant_scoped(db: None) -> None:
+    store = TortoiseBackend().user_role_store(None)
+    await store.set_roles("host-user", None, ["old"])
+    await store.set_roles("a-user", "a", ["old"])
+    await store.set_roles("b-user", "b", ["old", "new"])
+    await store.rename_role("old", "new", "a")
+    assert await store.get_roles("a-user", "a") == ["new"]
+    assert await store.get_roles("host-user", None) == ["old"]  # same name, host: untouched
+    assert sorted(await store.get_roles("b-user", "b")) == ["new", "old"]  # other tenant too
+
+
+async def test_transaction_session_with_a_connection_name(db: None) -> None:
+    backend = TortoiseBackend()
+    async with transaction_session(connection_name="default") as session:
+        assert session.connection is not None
+        await backend.role_store(session).add(Role(name="kept"))
+        await backend.commit(session)
+        await backend.role_store(session).add(Role(name="dropped"))
+        await backend.rollback(session)
+        await backend.grant_store(session).add(PermissionGrant("A.B", "R", "kept", None))
+    assert [r.name for r in await backend.role_store(None).list(None)] == ["kept"]
+    assert await backend.grant_store(None).is_granted("A.B", "R", "kept", None)
+
+    with pytest.raises(RuntimeError):
+        async with transaction_session("default") as session:
+            await backend.role_store(session).add(Role(name="lost"))
+            raise RuntimeError("request failed")
+    assert [r.name for r in await backend.role_store(None).list(None)] == ["kept"]
+
+
+async def test_duplicate_add_inside_a_transaction_returns_false(db: None) -> None:
+    """The savepoint path also works on SQLite: the insert really violates the constraint."""
+    backend = TortoiseBackend()
+    grant = PermissionGrant("A.B", "R", "editor", None)
+    async with transaction_session() as session:
+        store = backend.grant_store(session)
+        assert await store.add(grant) is True
+
+        async def _free(_: PermissionGrant) -> bool:
+            return False
+
+        store._exists = _free  # type: ignore[method-assign]  # the pre-check loses the race
+        assert await store.add(grant) is False
+        assert await backend.role_store(session).add(Role(name="still-works"))
+    assert await PermissionGrantModel.all().count() == 1
+    assert [r.name for r in await backend.role_store(None).list(None)] == ["still-works"]
+
+
 async def test_transaction_session_commit_rollback_and_exit(db: None) -> None:
     backend = TortoiseBackend()
     async with transaction_session() as session:

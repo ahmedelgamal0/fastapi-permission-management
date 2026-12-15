@@ -101,6 +101,14 @@ BACKENDS["mine"] = _my_backend
 visible and rolled-back data is gone. `uv run pytest tests/test_backend_conformance.py` must
 pass.
 
+SQL backends also run against PostgreSQL when `POSTGRES_URL` is set (for example
+`postgresql+asyncpg://fpm:fpm@localhost:5432/fpm`): `sqlalchemy-postgres`, `sqlmodel-postgres`,
+`tortoise-postgres*` and `piccolo-postgres*`. Each test creates and drops its own database, and
+the entries skip with a reason when the variable is missing. PostgreSQL aborts the whole open
+transaction when a statement fails, so a store that swallows an expected unique violation must run
+the insert in a savepoint (`begin_nested()` in SQLAlchemy). A SQL backend's `add` must pass
+`tests/test_postgres_transactions.py`.
+
 ## Upgrading to 1.0
 
 SQLAlchemy is becoming an optional extra, so users of other backends (Beanie, Tortoise, Piccolo) don't have to install it.

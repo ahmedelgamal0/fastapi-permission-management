@@ -58,23 +58,73 @@ BackendFactory = Callable[[], AbstractAsyncContextManager[BackendHandle]]
 
 
 @asynccontextmanager
-async def _sqlalchemy_backend(sqlmodel: bool = False) -> AsyncIterator[BackendHandle]:
+async def postgres_database() -> AsyncIterator[Any]:
+    """A throw-away PostgreSQL database in the server of ``POSTGRES_URL``, dropped afterwards.
+
+    Yields the SQLAlchemy ``URL`` (asyncpg driver) of the fresh database, so tests never leak
+    into each other. Skips with the reason when ``POSTGRES_URL`` is not set.
+    """
+    import os
+    import uuid
+
+    url = os.environ.get("POSTGRES_URL")
+    if not url:
+        pytest.skip("POSTGRES_URL is not set: start PostgreSQL to run the PostgreSQL backends")
+
+    import asyncpg
+    from sqlalchemy.engine import make_url
+
+    base = make_url(url)
+    name = f"fpm_test_{uuid.uuid4().hex[:12]}"
+    admin_dsn = base.set(drivername="postgresql").render_as_string(hide_password=False)
+    admin = await asyncpg.connect(admin_dsn)
+    try:
+        await admin.execute(f'CREATE DATABASE "{name}"')
+        try:
+            yield base.set(database=name)
+        finally:
+            await admin.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+    finally:
+        await admin.close()
+
+
+@asynccontextmanager
+async def _sqlalchemy_backend(
+    sqlmodel: bool = False, postgres: bool = False
+) -> AsyncIterator[BackendHandle]:
+    from contextlib import AsyncExitStack
+
     from sqlalchemy import event
-    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    async with AsyncExitStack() as stack:
+        if postgres:
+            url = await stack.enter_async_context(postgres_database())
+            engine = create_async_engine(url)
+        else:
+            engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+
+            # pysqlite does not BEGIN before a SAVEPOINT, which would commit early and defeat
+            # the rollback tests (SQLAlchemy's documented workaround).
+            @event.listens_for(engine.sync_engine, "connect")
+            def _no_autobegin(dbapi_conn: Any, _: Any) -> None:
+                dbapi_conn.isolation_level = None
+
+            @event.listens_for(engine.sync_engine, "begin")
+            def _begin(conn: Any) -> None:
+                conn.exec_driver_sql("BEGIN")
+
+        try:
+            async for handle in _sqlalchemy_handle(engine, sqlmodel):
+                yield handle
+        finally:
+            await engine.dispose()
+
+
+async def _sqlalchemy_handle(engine: Any, sqlmodel: bool) -> AsyncIterator[BackendHandle]:
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
     from fastapi_permission_management.stores.sqlalchemy import create_all
-
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-
-    # pysqlite does not BEGIN before a SAVEPOINT, which would commit early and defeat the
-    # rollback tests (SQLAlchemy's documented workaround).
-    @event.listens_for(engine.sync_engine, "connect")
-    def _no_autobegin(dbapi_conn: Any, _: Any) -> None:
-        dbapi_conn.isolation_level = None
-
-    @event.listens_for(engine.sync_engine, "begin")
-    def _begin(conn: Any) -> None:
-        conn.exec_driver_sql("BEGIN")
 
     await create_all(engine)
     session_class: type[AsyncSession] = AsyncSession
@@ -88,14 +138,19 @@ async def _sqlalchemy_backend(sqlmodel: bool = False) -> AsyncIterator[BackendHa
         async with sessions() as session:
             yield session
 
-    try:
-        yield BackendHandle(SqlAlchemyBackend(), get_db, sessions)
-    finally:
-        await engine.dispose()
+    yield BackendHandle(SqlAlchemyBackend(), get_db, sessions)
 
 
 def _sqlmodel_backend() -> AbstractAsyncContextManager[BackendHandle]:
     return _sqlalchemy_backend(sqlmodel=True)
+
+
+def _sqlalchemy_postgres_backend() -> AbstractAsyncContextManager[BackendHandle]:
+    return _sqlalchemy_backend(postgres=True)
+
+
+def _sqlmodel_postgres_backend() -> AbstractAsyncContextManager[BackendHandle]:
+    return _sqlalchemy_backend(sqlmodel=True, postgres=True)
 
 
 @asynccontextmanager
@@ -202,7 +257,11 @@ async def tortoise_database(
 ) -> AsyncIterator[None]:
     """Initialise Tortoise (SQLite in memory by default) with the permission models."""
     from tortoise import Tortoise
+    from tortoise.backends.base.executor import EXECUTOR_CACHE
 
+    # Tortoise caches generated SQL per (connection name, table), not per dialect: without this
+    # the placeholders of a PostgreSQL run ($1) would leak into the next SQLite run.
+    EXECUTOR_CACHE.clear()
     await Tortoise.init(
         db_url=db_url,
         modules={
@@ -219,10 +278,22 @@ async def tortoise_database(
         await Tortoise.close_connections()
 
 
-async def _tortoise_handle(transactions: bool) -> AsyncIterator[BackendHandle]:
+@asynccontextmanager
+async def tortoise_postgres_database(modules: list[str] | None = None) -> AsyncIterator[None]:
+    """``tortoise_database`` on a fresh PostgreSQL database (skips without ``POSTGRES_URL``)."""
+    async with postgres_database() as url:
+        db_url = url.set(drivername="postgres").render_as_string(hide_password=False)
+        async with tortoise_database(modules, db_url=db_url):
+            yield
+
+
+async def _tortoise_handle(
+    transactions: bool, postgres: bool = False
+) -> AsyncIterator[BackendHandle]:
     from fastapi_permission_management.stores.tortoise import TortoiseBackend, transaction_session
 
-    async with tortoise_database():
+    database = tortoise_postgres_database() if postgres else tortoise_database()
+    async with database:
 
         @asynccontextmanager
         async def open_ctx() -> AsyncIterator[Any]:
@@ -256,6 +327,42 @@ async def _tortoise_transactional_backend() -> AsyncIterator[BackendHandle]:
 
 
 @asynccontextmanager
+async def _tortoise_postgres_backend() -> AsyncIterator[BackendHandle]:
+    async for handle in _tortoise_handle(transactions=False, postgres=True):
+        yield handle
+
+
+@asynccontextmanager
+async def _tortoise_postgres_transactional_backend() -> AsyncIterator[BackendHandle]:
+    async for handle in _tortoise_handle(transactions=True, postgres=True):
+        yield handle
+
+
+@asynccontextmanager
+async def piccolo_postgres_database() -> AsyncIterator[Any]:
+    """The Piccolo tables on a fresh PostgreSQL database (skips without ``POSTGRES_URL``)."""
+    from piccolo.engine.postgres import PostgresEngine
+    from piccolo.table import create_db_tables
+
+    from fastapi_permission_management.stores.piccolo import TABLES
+
+    async with postgres_database() as url:
+        engine = PostgresEngine(
+            config={
+                "host": url.host,
+                "port": url.port,
+                "user": url.username,
+                "password": url.password,
+                "database": url.database,
+            }
+        )
+        for table in TABLES:
+            table._meta.db = engine
+        await create_db_tables(*TABLES, if_not_exists=True)
+        yield engine  # no connection pool is started: every query opens and closes a connection
+
+
+@asynccontextmanager
 async def piccolo_database(path: str | None = None) -> AsyncIterator[Any]:
     """A throw-away SQLite file (Piccolo opens a connection per query) with the tables."""
     import tempfile
@@ -274,10 +381,12 @@ async def piccolo_database(path: str | None = None) -> AsyncIterator[Any]:
         yield engine
 
 
-async def _piccolo_handle(transactions: bool) -> AsyncIterator[BackendHandle]:
+async def _piccolo_handle(
+    transactions: bool, postgres: bool = False
+) -> AsyncIterator[BackendHandle]:
     from fastapi_permission_management.stores.piccolo import PiccoloBackend, transaction_session
 
-    async with piccolo_database():
+    async with piccolo_postgres_database() if postgres else piccolo_database():
 
         @asynccontextmanager
         async def open_ctx() -> AsyncIterator[Any]:
@@ -310,10 +419,29 @@ async def _piccolo_transactional_backend() -> AsyncIterator[BackendHandle]:
         yield handle
 
 
-#: Add a backend here to run the whole contract against it.
+@asynccontextmanager
+async def _piccolo_postgres_backend() -> AsyncIterator[BackendHandle]:
+    async for handle in _piccolo_handle(transactions=False, postgres=True):
+        yield handle
+
+
+@asynccontextmanager
+async def _piccolo_postgres_transactional_backend() -> AsyncIterator[BackendHandle]:
+    async for handle in _piccolo_handle(transactions=True, postgres=True):
+        yield handle
+
+
+#: Add a backend here to run the whole contract against it. The ``*-postgres`` entries need
+#: ``POSTGRES_URL`` (each test gets its own database) and skip with a reason without it.
 BACKENDS: dict[str, BackendFactory] = {
     "sqlalchemy": _sqlalchemy_backend,
     "sqlmodel": _sqlmodel_backend,
+    "sqlalchemy-postgres": _sqlalchemy_postgres_backend,
+    "sqlmodel-postgres": _sqlmodel_postgres_backend,
+    "tortoise-postgres": _tortoise_postgres_backend,
+    "tortoise-postgres-transactions": _tortoise_postgres_transactional_backend,
+    "piccolo-postgres": _piccolo_postgres_backend,
+    "piccolo-postgres-transactions": _piccolo_postgres_transactional_backend,
     "memory": _in_memory_backend,
     "beanie": _beanie_backend,
     "beanie-transactions": _beanie_transactional_backend,

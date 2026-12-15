@@ -80,6 +80,23 @@ Piccolo finds its engine itself, so **`session_dependency` is optional**:
   own routes' writes persist) and an exception rolls it back. Piccolo keeps the current
   transaction in a context variable, so your own `Table` queries in the same request join it.
 
+**Recommended for the management API.** Without `transaction_session`, `set_roles` is a delete
+followed by inserts and `PUT /permissions` applies grants one by one, so a failure part-way is not
+rolled back. Use `transaction_session` in production.
+
+**Don't open your own transaction in a route that uses it.** `PiccoloSession.begin()` calls
+`engine.transaction(allow_nested=False)`. If the route (or a dependency that runs before
+`session_dependency`) already opened a Piccolo transaction on the same engine, it raises
+`piccolo.engine.exceptions.TransactionError: A transaction is already active - nested
+transactions aren't allowed.` To avoid it, don't wrap the route's queries in
+`engine.transaction()`: the request's transaction is already the current one, so your own `Table`
+queries join it and commit with it. If you need an inner unit of work, use a savepoint
+(`await engine.current_transaction.get().savepoint()`), and make sure `session_dependency`
+runs first.
+
+Idempotent writes (a grant that already exists, a taken role name) run in a `SAVEPOINT`, so an
+expected unique violation does not abort the PostgreSQL transaction.
+
 `transaction_session(engine=None)` uses the engine of the package's tables; pass an engine to
 override it. Use the same engine for your own tables, or they will not share the transaction.
 
@@ -95,4 +112,5 @@ stores fill it in; if you write rows yourself use `role_unique_key`, `grant_uniq
 
 Piccolo's SQLite engine opens a connection per query, so use a file (not `:memory:`) in tests.
 The package's own tests run the shared backend conformance suite against Piccolo, with and
-without transactions.
+without transactions, on SQLite and (when `POSTGRES_URL` is set) on PostgreSQL. `is_integrity_error`
+is also checked against the real asyncpg `UniqueViolationError`.

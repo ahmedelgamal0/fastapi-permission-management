@@ -94,6 +94,14 @@ request runs in one `in_transaction()`:
 - Your own routes can use Tortoise models normally inside the request: the transaction is the
   current connection for the request, so their writes join it and commit with it.
 
+**Use `transaction_session` in production.** Without it, the management API's `PUT /permissions`
+is not atomic: grants are applied one by one, so a failure part-way leaves the earlier ones in
+place. Pass `transaction_session("name")` if your models use a connection other than `default`.
+
+Idempotent writes (adding a grant that already exists, or a role whose name is taken) run in a
+`SAVEPOINT` inside the transaction. On PostgreSQL a failed statement aborts the whole open
+transaction (`current transaction is aborted`); the savepoint keeps it usable.
+
 **Without a transaction.** Omit `session_dependency`. Every write is applied immediately, `commit`
 does nothing and **`rollback` cannot undo anything**: a failure in the middle of a multi-step
 request leaves the earlier steps applied. The router orders its writes so that failure fails
@@ -130,5 +138,8 @@ non-transactional mode.
 ## Testing
 
 `tests/backend_conformance.py` runs the whole backend contract against `tortoise` (no transaction)
-and `tortoise-transactions` on SQLite. The two rollback tests are skipped for the no-transaction
+and `tortoise-transactions` on SQLite, and against `tortoise-postgres` and
+`tortoise-postgres-transactions` when `POSTGRES_URL` is set (for example
+`postgresql+asyncpg://fpm:fpm@localhost:5432/fpm`; every test gets its own database, and the
+tests skip with a reason without it). The two rollback tests are skipped for the no-transaction
 mode, by design.
