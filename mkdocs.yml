@@ -1,0 +1,89 @@
+site_name: fastapi-permission-management
+site_description: ABP-style roles and permissions for FastAPI.
+site_url: https://ahmedelgamal0.github.io/fastapi-permission-management/
+repo_url: https://github.com/ahmedelgamal0/fastapi-permission-management
+repo_name: ahmedelgamal0/fastapi-permission-management
+edit_uri: edit/main/docs/
+
+strict: true
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - content.code.copy
+    - content.code.annotate
+    - content.action.edit
+    - search.suggest
+    - search.highlight
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [src]
+          options:
+            docstring_style: google
+            show_source: false
+            show_root_heading: true
+            members_order: source
+            separate_signature: true
+            show_signature_annotations: true
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.superfences
+  - pymdownx.snippets:
+      base_path: ["."]
+      check_paths: true
+
+nav:
+  - Home: index.md
+  - Getting started: getting-started.md
+  - Guide:
+      - Overview: guide/README.md
+      - Defining permissions: guide/defining-permissions.md
+      - Protecting routes: guide/protecting-routes.md
+      - Existing apps: guide/existing-apps.md
+      - Seeding: guide/seeding.md
+      - Management API: guide/management-api.md
+      - Multi-tenancy: guide/multi-tenancy.md
+      - Caching: guide/caching.md
+      - Events and audit log: guide/events-and-audit.md
+      - Database and Alembic: guide/database-and-alembic.md
+  - Storage backends:
+      - Overview: guide/storage-backends.md
+      - SQLModel: guide/sqlmodel.md
+      - Tortoise ORM: guide/tortoise.md
+      - Piccolo ORM: guide/piccolo.md
+      - MongoDB with Beanie: guide/beanie-mongodb.md
+  - Integrations:
+      - fastapi-users: guide/fastapi-users.md
+      - API keys: guide/api-keys.md
+      - auditlog-fastapi: guide/events-and-audit.md
+  - Examples: examples.md
+  - API reference: api.md
+  - Coming from ABP: abp.md
+  - Contributing:
+      - Agent pipeline: PIPELINE.md
+      - Architecture: ARCHITECTURE.md

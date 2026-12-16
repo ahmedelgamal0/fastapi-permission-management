@@ -65,7 +65,7 @@ await grant_client_permissions(perms.create_manager(session), "billing-bot", ["R
 await session.commit()
 ```
 
-See [`examples/13_existing_api_keys.py`](../../examples/13_existing_api_keys.py).
+See [`examples/13_existing_api_keys.py`](https://github.com/ahmedelgamal0/fastapi-permission-management/blob/main/examples/13_existing_api_keys.py).
 
 ## Mode B: built-in API keys
 
@@ -128,7 +128,7 @@ tenant (another tenant's key id is a 404).
 - Limit: a mode A client that has no `C` grants (it gets everything from roles) is not
   detected; roles are still restricted as above.
 
-See [`examples/14_api_keys.py`](../../examples/14_api_keys.py): create, grant, call, revoke.
+See [`examples/14_api_keys.py`](https://github.com/ahmedelgamal0/fastapi-permission-management/blob/main/examples/14_api_keys.py): create, grant, call, revoke.
 
 ## Roles for clients
 
