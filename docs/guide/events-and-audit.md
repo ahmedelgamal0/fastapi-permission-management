@@ -18,7 +18,7 @@ All events are frozen dataclasses with the common fields `tenant_id` (`None` is 
 
 API key events never contain the secret or its hash, only the id and the public prefix.
 
-**Do not double count role changes.** Renaming a role emits `RoleUpdated` **and**, for each grant moved to the new name, a `PermissionRevoked` (old name) plus a `PermissionGranted` (new name). Deleting a role emits `RoleDeleted` and a `PermissionRevoked` per grant of the role. Count the role events for role changes and the permission events only for changes to what is granted. The fastapi-users mixin emits `UserRolesChanged` when it assigns default roles and `UserRolesChanged` plus `PermissionRevoked` when a deleted user's assignments and direct grants are cleaned up.
+**Do not double count role changes.** Renaming a role emits `RoleUpdated` **and**, for each grant moved to the new name, a `PermissionRevoked` (old name) plus a `PermissionGranted` (new name). Deleting a role emits `RoleDeleted` and a `PermissionRevoked` per grant of the role. `RoleDeleted` also implies that every user holding the role lost it: no `UserRolesChanged` is emitted per affected user, so treat `RoleDeleted` as "all members lost this role". Count the role events for role changes and the permission events only for changes to what is granted. The fastapi-users mixin emits `UserRolesChanged` when it assigns default roles and `UserRolesChanged` plus `PermissionRevoked` when a deleted user's assignments and direct grants are cleaned up.
 
 ## Writing a handler
 
@@ -46,6 +46,7 @@ More handlers can be added later with `perms.events.add_handler(handler)`.
 ### Delivery guarantees
 
 - **Only after a successful commit.** Each request collects its events and delivers them after `backend.commit()`. On a rollback, a `403`, a `422`, a `409` or any other error nothing is emitted. A request that changes nothing (granting something already granted, revoking something not granted, a role update without changes, revoking an already revoked key) emits nothing.
+- **`added`/`removed` of `UserRolesChanged` from `PUT /users/{id}/roles` is computed from a read followed by a write, without a lock.** Two concurrent updates of the same user can report overlapping `added`/`removed` lists; the stored roles are always those of the last write.
 - **A failing handler never breaks the request.** The exception is logged (logger `fastapi_permission_management.events`) and swallowed: the response and the stored data stay as they are, and the next handler still runs.
 - **Delivery is at most once.** The change is committed first, then the handlers run. If a handler fails, or the process dies in between, the event is not retried. If you need guaranteed delivery, write to an outbox table in the same transaction yourself instead of relying on events.
 - Handlers run inside the request, so keep them quick (or hand the work to a background task).
@@ -63,6 +64,8 @@ async with sessions() as session:
     await events.flush()  # after the commit; skip it (or call events.discard()) on rollback
 ```
 
+**The seeder's buffer is never flushed for you.** Always `await events.flush()` after the commit that follows `seed()`, as above; the events of a buffer that is never flushed are silently dropped.
+
 ## auditlog-fastapi
 
 `pip install "fastapi-permission-management[auditlog-fastapi]"` (auditlog-fastapi itself needs Python 3.11+). The core never imports it; `fastapi_permission_management.contrib.auditlog_fastapi` raises an `ImportError` naming the extra if it is missing.
@@ -75,6 +78,8 @@ async with sessions() as session:
 | `RoleCreated` / `RoleUpdated` / `RoleDeleted` | `role.created` / `role.updated` / `role.deleted` | `role`, the role id |
 | `UserRolesChanged` | `user_roles.changed` | `user`, the user id |
 | `ApiKeyCreated` / `ApiKeyRevoked` | `api_key.created` / `api_key.revoked` | `api_key`, the key id |
+
+**Note:** the adapter writes a **list** under `extra["permission_events"]` (one entry per change), not the single `permission_event` dict of the original #56 spec.
 
 **Nothing is lost when a request emits several events.** Every event is appended, in order, to `extra["permission_events"]` (a list of `event.to_dict()`); the adapter keeps the request's list in its own context variable, tied to the flush that delivers the events, so concurrent and sequential requests never mix or carry events over. A role rename records `RoleUpdated` first, so it is audited as `role`/`<id>`. An entry has one action and one resource, so:
 
