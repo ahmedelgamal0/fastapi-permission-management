@@ -553,10 +553,12 @@ async def test_15_audit_log_multi_grant_and_role_rename_keep_every_event() -> No
         [entry] = (await c.get("/audit-logs", params={"action": "permission.changed"})).json()
         types = [e["type"] for e in entry["extra"]["permission_events"]]
         assert types == [
-            "PermissionRevoked",
-            "PermissionGranted",
-            "PermissionRevoked",
-            "PermissionGranted",
             "RoleUpdated",
+            "PermissionRevoked",
+            "PermissionGranted",
+            "PermissionRevoked",
+            "PermissionGranted",
         ]
+        # RoleUpdated is first, so the rename is audited as the role
+        assert (entry["resource_type"], entry["resource_id"]) == ("role", role["id"])
     await module.engine.dispose()

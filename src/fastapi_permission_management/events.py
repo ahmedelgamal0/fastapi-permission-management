@@ -16,6 +16,7 @@ from __future__ import annotations
 import inspect
 import logging
 from collections.abc import Awaitable, Callable, Iterable
+from contextvars import ContextVar
 from dataclasses import dataclass, field, fields
 from datetime import datetime, timezone
 from typing import Any, TypeVar
@@ -23,6 +24,18 @@ from typing import Any, TypeVar
 from fastapi_permission_management.principal import CurrentPrincipal
 
 logger = logging.getLogger("fastapi_permission_management.events")
+
+
+_current_flush: ContextVar[EventBuffer | None] = ContextVar("permission_event_flush", default=None)
+
+
+def current_flush() -> EventBuffer | None:
+    """The buffer being flushed in this context, or None.
+
+    Handlers can use it to tell units of work apart: every event of one flush sees the same
+    object.
+    """
+    return _current_flush.get()
 
 
 def _now() -> datetime:
@@ -176,14 +189,26 @@ class EventBuffer:
         self._events.append(event)
         return event
 
+    def record_at(
+        self, index: int, event_cls: type[EventT], *, tenant_id: str | None, **data: Any
+    ) -> EventT:
+        """Like :meth:`record` but inserts at ``index`` (see :attr:`pending`) to fix the order."""
+        event = event_cls(tenant_id=tenant_id, actor=self.actor, **data)
+        self._events.insert(index, event)
+        return event
+
     def discard(self) -> None:
         self._events.clear()
 
     async def flush(self) -> None:
         """Deliver the recorded events in order. Call only after the commit succeeded."""
         events, self._events = self._events, []
-        for event in events:
-            await self._dispatcher.dispatch(event)
+        token = _current_flush.set(self)
+        try:
+            for event in events:
+                await self._dispatcher.dispatch(event)
+        finally:
+            _current_flush.reset(token)
 
 
 __all__ = [
@@ -199,4 +224,5 @@ __all__ = [
     "RoleDeleted",
     "RoleUpdated",
     "UserRolesChanged",
+    "current_flush",
 ]

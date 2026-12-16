@@ -325,7 +325,10 @@ def get_permissions_router(role_source: RoleSource = "principal") -> APIRouter:
             old_default,
             old_public,
         ):
-            events.record(
+            # First in the buffer (it is empty before the move), ahead of the moved grants'
+            # events, so a rename is audited as the role.
+            events.record_at(
+                0,
                 RoleUpdated,
                 tenant_id=tenant_id,
                 role_id=updated.id,

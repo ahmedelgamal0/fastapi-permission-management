@@ -20,6 +20,7 @@ Nothing in the core package imports this module or auditlog-fastapi.
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 from typing import Any
 
 from fastapi_permission_management.events import (
@@ -33,6 +34,7 @@ from fastapi_permission_management.events import (
     RoleDeleted,
     RoleUpdated,
     UserRolesChanged,
+    current_flush,
 )
 
 __all__ = ["AUDIT_ACTIONS", "EXTRA_KEY", "MIXED_ACTION", "auditlog_event_handler"]
@@ -74,7 +76,6 @@ def auditlog_event_handler() -> EventHandler:
     """
     try:
         from auditlog_fastapi import set_audit_action, set_audit_extra, set_audit_resource
-        from auditlog_fastapi.context import get_current_audit_entry
     except ImportError as exc:
         raise ImportError(
             "fastapi_permission_management.contrib.auditlog_fastapi requires the "
@@ -82,17 +83,23 @@ def auditlog_event_handler() -> EventHandler:
             'pip install "fastapi-permission-management[auditlog-fastapi]"'
         ) from exc
 
+    # Per request task, kept in this package's own ContextVar (only auditlog-fastapi's public
+    # setters are used). The state is tied to the flush that delivers the events, so a new
+    # request's first event starts a fresh list even when requests share a task or worker.
+    state: ContextVar[tuple[object, list[dict[str, Any]]] | None] = ContextVar(
+        "permission_audit_events", default=None
+    )
+
     def handler(event: Any) -> None:
         action = AUDIT_ACTIONS.get(type(event))
         if action is None:
             return
-        # No current audit entry means no request context (e.g. the seeder): do nothing.
-        # The entry belongs to one request, so the list kept in its extra is never shared.
-        entry = get_current_audit_entry()
-        if entry is None:
-            return
-        previous: list[dict[str, Any]] = entry.extra.get(EXTRA_KEY) or []
+        marker = current_flush() or event  # a lone dispatch is its own unit
+        current = state.get()
+        previous = current[1] if current is not None and current[0] is marker else []
+        # The setters do nothing without a current audit entry (no request, e.g. the seeder).
         events = [*previous, event.to_dict()]
+        state.set((marker, events))
         set_audit_extra(EXTRA_KEY, events)
         # One event type: its action. A mix (a role rename also moves grants): permission.changed.
         same = len({e["type"] for e in events}) == 1

@@ -76,7 +76,7 @@ async with sessions() as session:
 | `UserRolesChanged` | `user_roles.changed` | `user`, the user id |
 | `ApiKeyCreated` / `ApiKeyRevoked` | `api_key.created` / `api_key.revoked` | `api_key`, the key id |
 
-**Nothing is lost when a request emits several events.** Every event is appended, in order, to `extra["permission_events"]` (a list of `event.to_dict()`); the list lives on that request's audit entry, so concurrent requests never mix. An entry has one action and one resource, so:
+**Nothing is lost when a request emits several events.** Every event is appended, in order, to `extra["permission_events"]` (a list of `event.to_dict()`); the adapter keeps the request's list in its own context variable, tied to the flush that delivers the events, so concurrent and sequential requests never mix or carry events over. A role rename records `RoleUpdated` first, so it is audited as `role`/`<id>`. An entry has one action and one resource, so:
 
 - `action`: if all events of the request have the same type, that type's action (a `PUT /permissions` with N names gives `permission.granted` and N items in the list); a mix gives `permission.changed`.
 - resource: the first event's; the list holds the rest.

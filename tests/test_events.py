@@ -300,6 +300,9 @@ async def test_role_lifecycle_events(env: Env) -> None:
     assert (u.old_name, u.new_name) == ("editor", "writer")
     assert (u.old_is_default, u.new_is_default) == (True, False)
     assert (u.old_is_public, u.new_is_public) == (False, True)
+    # RoleUpdated comes first, ahead of the moved grants' events (audited as the role)
+    assert isinstance(env.events[0], RoleUpdated)
+    assert [e.event_type for e in env.events[1:]] == ["PermissionRevoked", "PermissionGranted"]
     assert env.log.count("commit") == 1  # one unit of work: the events follow the commit
     assert env.log.index("commit") < min(
         i for i, entry in enumerate(env.log) if entry.startswith("event:")
