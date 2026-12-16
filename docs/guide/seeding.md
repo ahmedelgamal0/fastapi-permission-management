@@ -11,6 +11,17 @@ async with sessions() as session:
     await session.commit()
 ```
 
+To emit events (`RoleCreated` / `PermissionGranted`), pass a buffer and **flush it after the commit**. The package never flushes it for you, and an unflushed buffer emits nothing:
+
+```python
+events = perms.events.buffer(actor=None)
+await perms.create_seeder(session, events=events).seed()
+await session.commit()
+await events.flush()  # after the commit
+```
+
+See [Events and audit log](events-and-audit.md).
+
 Without a `PermissionsModule` build it directly: `PermissionDataSeeder(definitions, role_store, grant_store, cache)`.
 
 Seed each tenant with `seed(tenant_id=...)` (see [Multi-tenancy](multi-tenancy.md)). The seeder invalidates the cache for you.
