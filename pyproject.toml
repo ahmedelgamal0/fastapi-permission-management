@@ -101,7 +101,7 @@ files = ["src"]
 
 [[tool.mypy.overrides]]
 # Only installed on Python 3.11+; the adapter imports it lazily.
-module = "auditlog_fastapi"
+module = ["auditlog_fastapi", "auditlog_fastapi.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

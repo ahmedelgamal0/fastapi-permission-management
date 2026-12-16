@@ -238,6 +238,30 @@ async def test_failed_commit_emits_nothing(env: Env) -> None:
     assert env.events == []
 
 
+async def test_failed_commit_emits_no_api_key_event(env: Env) -> None:
+    async def boom(ctx: Any = None) -> None:
+        raise RuntimeError("db down")
+
+    env.backend.commit = boom  # type: ignore[method-assign]
+    transport = httpx.ASGITransport(app=env.app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+        res = await client.post(
+            f"{API}/api-keys", json={"name": "script", "client_id": "script"}, headers=ADMIN
+        )
+    assert res.status_code == 500
+    assert env.events == []
+
+
+async def test_revoking_twice_emits_one_event(env: Env) -> None:
+    created = await env.client.post(
+        f"{API}/api-keys", json={"name": "script", "client_id": "script"}, headers=ADMIN
+    )
+    url = f"{API}/api-keys/{created.json()['id']}"
+    for _ in range(2):
+        assert (await env.client.delete(url, headers=ADMIN)).status_code == 204
+    assert env.types() == ["ApiKeyCreated", "ApiKeyRevoked"]
+
+
 async def test_role_lifecycle_events(env: Env) -> None:
     created = await env.client.post(
         f"{API}/roles", json={"name": "editor", "is_default": True}, headers=ADMIN
@@ -337,6 +361,7 @@ async def test_api_key_events_never_contain_the_secret(env: Env) -> None:
     assert (await env.client.delete(f"{API}/api-keys/unknown", headers=ADMIN)).status_code == 404
     assert env.types() == ["ApiKeyCreated", "ApiKeyRevoked"]  # the repeat is not a change
     assert isinstance(env.events[1], ApiKeyRevoked)
+    assert env.log == ["commit", "event:ApiKeyCreated", "commit", "event:ApiKeyRevoked", "commit"]
 
     secret_part = secret.rsplit("_", 1)[-1]
     for e in env.events:

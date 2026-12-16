@@ -393,10 +393,13 @@ async def test_in_memory_store_roundtrip() -> None:
     assert await authenticate_api_key(store, None) is None
     with pytest.raises(ValueError):
         await store.add(ApiKey(key.prefix, "h", "n", "c", datetime.now(timezone.utc)))
-    assert await store.revoke(key.id, "other-tenant", datetime.now(timezone.utc)) is None
+    assert await store.revoke(key.id, "other-tenant", datetime.now(timezone.utc)) is False
+    assert await store.get(key.id, "other-tenant") is None
+    assert (await store.get(key.id, None)) is not None
     await store.touch(key.id, datetime.now(timezone.utc))
     assert (await store.list(None))[0].last_used_at is not None
-    await store.revoke(key.id, None, datetime.now(timezone.utc))
+    assert await store.revoke(key.id, None, datetime.now(timezone.utc)) is True
+    assert await store.revoke(key.id, None, datetime.now(timezone.utc)) is False  # already
     assert await authenticate_api_key(store, full) is None
 
 

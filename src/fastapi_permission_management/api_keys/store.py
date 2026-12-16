@@ -44,10 +44,15 @@ class ApiKeyStore(Protocol):
         """Every key of one tenant, oldest first."""
         ...
 
-    async def revoke(self, key_id: str, tenant_id: str | None, at: datetime) -> ApiKey | None:
-        """Mark a key of this tenant revoked. ``None`` if it does not exist in this tenant.
+    async def get(self, key_id: str, tenant_id: str | None) -> ApiKey | None:
+        """One key of this tenant by id; ``None`` if it does not exist in this tenant."""
+        ...
 
-        Idempotent: an already revoked key keeps its original ``revoked_at``.
+    async def revoke(self, key_id: str, tenant_id: str | None, at: datetime) -> bool:
+        """Mark a key of this tenant revoked. ``True`` only if this call revoked an active key.
+
+        ``False`` for an unknown key, another tenant's key, or one that was already revoked
+        (idempotent: it keeps its original ``revoked_at``).
         """
         ...
 
@@ -78,13 +83,18 @@ class InMemoryApiKeyStore:
         found = [k for k in self._keys.values() if k.tenant_id == tenant_id]
         return [copy.deepcopy(k) for k in sorted(found, key=lambda k: k.created_at)]
 
-    async def revoke(self, key_id: str, tenant_id: str | None, at: datetime) -> ApiKey | None:
+    async def get(self, key_id: str, tenant_id: str | None) -> ApiKey | None:
         key = self._keys.get(key_id)
         if key is None or key.tenant_id != tenant_id:
             return None
-        if key.revoked_at is None:
-            key.revoked_at = at
         return copy.deepcopy(key)
+
+    async def revoke(self, key_id: str, tenant_id: str | None, at: datetime) -> bool:
+        key = self._keys.get(key_id)
+        if key is None or key.tenant_id != tenant_id or key.revoked_at is not None:
+            return False
+        key.revoked_at = at
+        return True
 
     async def touch(self, key_id: str, at: datetime) -> None:
         if key_id in self._keys:

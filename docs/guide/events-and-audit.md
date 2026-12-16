@@ -18,7 +18,7 @@ All events are frozen dataclasses with the common fields `tenant_id` (`None` is 
 
 API key events never contain the secret or its hash, only the id and the public prefix.
 
-Renaming a role also moves its grants, and deleting a role removes them, so those requests emit `PermissionRevoked` / `PermissionGranted` events next to `RoleUpdated` / `RoleDeleted`. The fastapi-users mixin emits `UserRolesChanged` when it assigns default roles and `UserRolesChanged` plus `PermissionRevoked` when a deleted user's assignments and direct grants are cleaned up.
+**Do not double count role changes.** Renaming a role emits `RoleUpdated` **and**, for each grant moved to the new name, a `PermissionRevoked` (old name) plus a `PermissionGranted` (new name). Deleting a role emits `RoleDeleted` and a `PermissionRevoked` per grant of the role. Count the role events for role changes and the permission events only for changes to what is granted. The fastapi-users mixin emits `UserRolesChanged` when it assigns default roles and `UserRolesChanged` plus `PermissionRevoked` when a deleted user's assignments and direct grants are cleaned up.
 
 ## Writing a handler
 
@@ -76,7 +76,12 @@ async with sessions() as session:
 | `UserRolesChanged` | `user_roles.changed` | `user`, the user id |
 | `ApiKeyCreated` / `ApiKeyRevoked` | `api_key.created` / `api_key.revoked` | `api_key`, the key id |
 
-The event's fields are stored in `extra["permission_event"]` (`event.to_dict()`). An audit entry has one action and one resource, so if a single request emits several events (for example a `PUT /permissions` with many names) the last one wins; the `permission_event` extra is overwritten the same way. Outside a request (the seeder at startup) there is no entry and the handler does nothing.
+**Nothing is lost when a request emits several events.** Every event is appended, in order, to `extra["permission_events"]` (a list of `event.to_dict()`); the list lives on that request's audit entry, so concurrent requests never mix. An entry has one action and one resource, so:
+
+- `action`: if all events of the request have the same type, that type's action (a `PUT /permissions` with N names gives `permission.granted` and N items in the list); a mix gives `permission.changed`.
+- resource: the first event's; the list holds the rest.
+
+So `GET /audit-logs?action=permission.granted` finds requests that only granted, and `?action=permission.changed` finds mixed ones such as a role rename. Outside a request (the seeder at startup) there is no entry and the handler does nothing.
 
 ```python
 from auditlog_fastapi import (

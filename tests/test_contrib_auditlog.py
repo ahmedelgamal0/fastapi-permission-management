@@ -70,7 +70,61 @@ def test_one_action_and_resource_per_event_type() -> None:
             _current_entry.reset(token)
         assert entry.action == AUDIT_ACTIONS[type(event)]
         assert (entry.resource_type, entry.resource_id) == (resource_type, resource_id)
-        assert entry.extra["permission_event"] == event.to_dict()
+        assert entry.extra["permission_events"] == [event.to_dict()]
+
+
+def test_several_events_are_all_kept_in_order() -> None:
+    from auditlog_fastapi.context import _current_entry
+    from auditlog_fastapi.models import AuditEntry
+
+    from fastapi_permission_management.contrib.auditlog_fastapi import auditlog_event_handler
+
+    handler = auditlog_event_handler()
+    grants = [
+        PermissionGranted(tenant_id=None, name=f"X.P{i}", provider_name="R", provider_key="k")
+        for i in range(3)
+    ]
+    entry = AuditEntry(method="PUT", path="/x")
+    token = _current_entry.set(entry)
+    try:
+        for g in grants:
+            handler(g)
+        assert entry.action == "permission.granted"  # all one type
+        assert [e["name"] for e in entry.extra["permission_events"]] == ["X.P0", "X.P1", "X.P2"]
+        assert (entry.resource_type, entry.resource_id) == ("permission", "X.P0")  # the first
+        handler(RoleDeleted(tenant_id=None, role_id="r1", name="a"))
+        assert entry.action == "permission.changed"  # a mix
+        assert len(entry.extra["permission_events"]) == 4
+        assert (entry.resource_type, entry.resource_id) == ("permission", "X.P0")
+    finally:
+        _current_entry.reset(token)
+
+
+async def test_concurrent_requests_do_not_mix_their_lists() -> None:
+    import asyncio
+
+    from auditlog_fastapi.context import _current_entry
+    from auditlog_fastapi.models import AuditEntry
+
+    from fastapi_permission_management.contrib.auditlog_fastapi import auditlog_event_handler
+
+    handler = auditlog_event_handler()
+
+    async def request(tag: str) -> AuditEntry:
+        entry = AuditEntry(method="PUT", path="/x")
+        _current_entry.set(entry)  # each task has its own context, like a request
+        for i in range(3):
+            handler(
+                PermissionGranted(
+                    tenant_id=None, name=f"{tag}.{i}", provider_name="R", provider_key="k"
+                )
+            )
+            await asyncio.sleep(0)
+        return entry
+
+    a, b = await asyncio.gather(request("A"), request("B"))
+    assert [e["name"] for e in a.extra["permission_events"]] == ["A.0", "A.1", "A.2"]
+    assert [e["name"] for e in b.extra["permission_events"]] == ["B.0", "B.1", "B.2"]
 
 
 def test_no_request_context_is_a_no_op() -> None:

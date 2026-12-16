@@ -125,14 +125,23 @@ class SqlAlchemyApiKeyStore:
         )
         return [_to_key(r) for r in rows.scalars()]
 
-    async def revoke(self, key_id: str, tenant_id: str | None, at: datetime) -> ApiKey | None:
+    async def get(self, key_id: str, tenant_id: str | None) -> ApiKey | None:
         row = await self._session.get(ApiKeyModel, key_id, populate_existing=True)
         if row is None or row.tenant_id != tenant_id:
             return None
-        if row.revoked_at is None:
-            row.revoked_at = at
-            await self._session.flush()
         return _to_key(row)
+
+    async def revoke(self, key_id: str, tenant_id: str | None, at: datetime) -> bool:
+        # One conditional UPDATE: of two concurrent revokes only one sees rowcount 1.
+        tenant_col: Any = ApiKeyModel.tenant_id
+        clause = tenant_col.is_(None) if tenant_id is None else tenant_col == tenant_id
+        result: Any = await self._session.execute(
+            update(ApiKeyModel)
+            .where(ApiKeyModel.id == key_id, clause, ApiKeyModel.revoked_at.is_(None))
+            .values(revoked_at=at)
+            .execution_options(synchronize_session="fetch")
+        )
+        return bool(result.rowcount)
 
     async def touch(self, key_id: str, at: datetime) -> None:
         await self._session.execute(

@@ -523,9 +523,40 @@ async def test_15_audit_log_grant_shows_up_in_audit_log() -> None:
         entry = entries[0]
         assert (entry["resource_type"], entry["resource_id"]) == ("permission", "Reports.View")
         assert entry["user_id"] == "alice"
-        event = entry["extra"]["permission_event"]
+        [event] = entry["extra"]["permission_events"]
         assert event["type"] == "PermissionGranted"
         assert event["provider_name"] == "R" and event["provider_key"] == "editor"
         assert event["tenant_id"] is None
         assert event["actor"] == {"user_id": "alice", "client_id": None}
+    await module.engine.dispose()
+
+
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="auditlog-fastapi requires Python 3.11+")
+async def test_15_audit_log_multi_grant_and_role_rename_keep_every_event() -> None:
+    module = load_example("15_audit_log")
+    async with running_module(module) as c:
+        admin = hdr("alice", "admin")
+        params = {"provider_name": "R", "provider_key": "editor"}
+        body = [{"name": "Reports.View", "is_granted": True}]
+        body += [{"name": "PermissionManagement.Roles", "is_granted": True}]
+        assert (
+            await c.put(f"{API}/permissions", params=params, headers=admin, json=body)
+        ).status_code == 204
+        entries = (await c.get("/audit-logs", params={"action": "permission.granted"})).json()
+        [entry] = entries
+        names = [e["name"] for e in entry["extra"]["permission_events"]]
+        assert names == ["Reports.View", "PermissionManagement.Roles"]
+
+        role = (await c.post(f"{API}/roles", headers=admin, json={"name": "editor"})).json()
+        rename = await c.put(f"{API}/roles/{role['id']}", headers=admin, json={"name": "writer"})
+        assert rename.status_code == 200, rename.text
+        [entry] = (await c.get("/audit-logs", params={"action": "permission.changed"})).json()
+        types = [e["type"] for e in entry["extra"]["permission_events"]]
+        assert types == [
+            "PermissionRevoked",
+            "PermissionGranted",
+            "PermissionRevoked",
+            "PermissionGranted",
+            "RoleUpdated",
+        ]
     await module.engine.dispose()

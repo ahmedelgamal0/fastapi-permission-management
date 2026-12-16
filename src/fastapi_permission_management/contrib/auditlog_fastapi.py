@@ -11,8 +11,9 @@ and the event fields::
 
 Events are delivered inside the request, right after the change committed, so the entry is the
 request that made the change. Outside a request (the seeder at startup) there is no entry and
-the handler does nothing. If one request emits several events the last one wins, because an
-audit entry has a single action and resource.
+the handler does nothing. If one request emits several events, all of them are kept in order in
+``extra["permission_events"]``; the action is the events' shared one, or ``permission.changed``
+for a mix, and the resource is the first event's.
 
 Nothing in the core package imports this module or auditlog-fastapi.
 """
@@ -34,7 +35,12 @@ from fastapi_permission_management.events import (
     UserRolesChanged,
 )
 
-__all__ = ["AUDIT_ACTIONS", "auditlog_event_handler"]
+__all__ = ["AUDIT_ACTIONS", "EXTRA_KEY", "MIXED_ACTION", "auditlog_event_handler"]
+
+#: ``extra`` key holding the ordered list of every event dict of the request.
+EXTRA_KEY = "permission_events"
+#: The audit ``action`` when one request emitted events of different types.
+MIXED_ACTION = "permission.changed"
 
 #: The audit ``action`` written for each event type.
 AUDIT_ACTIONS: dict[type[PermissionEvent], str] = {
@@ -68,6 +74,7 @@ def auditlog_event_handler() -> EventHandler:
     """
     try:
         from auditlog_fastapi import set_audit_action, set_audit_extra, set_audit_resource
+        from auditlog_fastapi.context import get_current_audit_entry
     except ImportError as exc:
         raise ImportError(
             "fastapi_permission_management.contrib.auditlog_fastapi requires the "
@@ -79,11 +86,20 @@ def auditlog_event_handler() -> EventHandler:
         action = AUDIT_ACTIONS.get(type(event))
         if action is None:
             return
-        # The helpers do nothing when there is no current audit entry (no request context).
-        set_audit_action(action)
-        resource = _resource(event)
-        if resource is not None:
-            set_audit_resource(*resource)
-        set_audit_extra("permission_event", event.to_dict())
+        # No current audit entry means no request context (e.g. the seeder): do nothing.
+        # The entry belongs to one request, so the list kept in its extra is never shared.
+        entry = get_current_audit_entry()
+        if entry is None:
+            return
+        previous: list[dict[str, Any]] = entry.extra.get(EXTRA_KEY) or []
+        events = [*previous, event.to_dict()]
+        set_audit_extra(EXTRA_KEY, events)
+        # One event type: its action. A mix (a role rename also moves grants): permission.changed.
+        same = len({e["type"] for e in events}) == 1
+        set_audit_action(action if same else MIXED_ACTION)
+        if not previous:  # the resource stays the first event's
+            resource = _resource(event)
+            if resource is not None:
+                set_audit_resource(*resource)
 
     return handler

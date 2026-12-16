@@ -15,8 +15,11 @@ Try it (the X-User / X-Roles headers are demo stand-ins for real auth):
        -H "X-User: alice" -H "X-Roles: admin" -H "$J" \\
        -d '[{"name":"Reports.View","is_granted":true}]'
   # 200: the audit entry has action "permission.granted", resource permission/Reports.View
-  # and extra.permission_event with the provider, tenant and actor
+  # and extra.permission_events, a list with one dict per change (provider, tenant, actor).
+  # A request with several grants keeps all of them in that list; mixed events (a role
+  # rename) get action "permission.changed".
   curl -s "localhost:8000/audit-logs?action=permission.granted"
+  curl -s "localhost:8000/audit-logs?action=permission.changed"
 """
 
 from __future__ import annotations
