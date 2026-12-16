@@ -2,7 +2,7 @@
 
 Run:  export JWT_SECRET=change-me ADMIN_PASSWORD=change-me-too
       uvicorn examples.08_fastapi_users:app --reload
-Needs: pip install "fastapi-permission-management[fastapi-users]" \
+Needs: pip install "fastapi-permission-management[fastapi-users,sqlalchemy]" \
   "fastapi-users[sqlalchemy]" aiosqlite
 
 fastapi-users handles register and login; this package decides what a user may do. Superusers

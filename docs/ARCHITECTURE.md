@@ -9,7 +9,7 @@ You want a reusable Python package that adds roles and permissions to new or exi
 - An optional **management API** handles grants and roles.
 
 Decisions made:
-- Storage: SQLAlchemy 2.0 async, behind abstract store interfaces.
+- Storage: SQLAlchemy 2.0 async (optional `[sqlalchemy]` extra, the lazy default backend), behind abstract store interfaces.
 - Multi-tenancy: optional `tenant_id`, with each permission declaring its side (host, tenant or both).
 - Current user: supplied by the app through its own dependency, so the package works with any auth.
 - Management API: an optional, includable router.
@@ -35,7 +35,7 @@ There is no existing code, so this is a new project, distributed as `fastapi-per
 ## Package layout
 ```
 fastapi-permission-management/
-  pyproject.toml            # hatchling; deps: fastapi, sqlalchemy>=2, pydantic>=2; extras: [redis], [dev]
+  pyproject.toml            # hatchling; deps: fastapi, pydantic>=2; extras: [sqlalchemy], [redis], [fastapi-users], ...
   README.md
   src/fastapi_permission_management/
     __init__.py             # public API re-exports

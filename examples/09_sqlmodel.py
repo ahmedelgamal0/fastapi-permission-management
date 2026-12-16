@@ -1,7 +1,7 @@
 """Permissions on a SQLModel app: Hero/Book tables, a seeded admin and the management API.
 
 Run:  uvicorn examples.09_sqlmodel:app --reload   (then open /docs)
-Needs: pip install fastapi-permission-management sqlmodel aiosqlite
+Needs: pip install "fastapi-permission-management[sqlalchemy]" sqlmodel aiosqlite
 
 SQLModel's ``AsyncSession`` subclasses SQLAlchemy's, so the SQLAlchemy backend works with it
 unchanged: pass the session dependency and you are done. Header auth is for demos only:

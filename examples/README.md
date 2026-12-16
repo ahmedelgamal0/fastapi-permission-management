@@ -7,6 +7,9 @@ Every example is exercised by `tests/test_examples.py`, so none of them rots.
 Run any of them from the repo root (module names start with a digit, so use uvicorn's
 `module:app` form; `import` statements cannot name them):
 
+The SQL examples need the `[sqlalchemy]` extra (`pip install "fastapi-permission-management[sqlalchemy]" aiosqlite`);
+each example's docstring has its exact install line. From a checkout:
+
 ```bash
 uv sync --all-extras
 uv run uvicorn examples.01_minimal:app --reload

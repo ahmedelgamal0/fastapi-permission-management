@@ -1,5 +1,13 @@
 """SQLAlchemy 2.0 async backend."""
 
+try:
+    import sqlalchemy as _sqlalchemy  # noqa: F401
+except ImportError as exc:
+    raise ImportError(
+        "SqlAlchemyBackend needs SQLAlchemy: "
+        'pip install "fastapi-permission-management[sqlalchemy]"'
+    ) from exc
+
 from fastapi_permission_management.stores.sqlalchemy.backend import (
     SqlAlchemyBackend,
     SqlAlchemySession,

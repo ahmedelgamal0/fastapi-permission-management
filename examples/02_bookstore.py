@@ -1,6 +1,7 @@
 """Shows a permission tree, roles stored in the DB, a seeded admin, the management API and a cache.
 
 Run:  uvicorn examples.02_bookstore:app --reload   (then open /docs)
+Needs: pip install "fastapi-permission-management[sqlalchemy]" aiosqlite
 
 Header auth is for demos only: ``X-User`` is the user id, ``X-Tenant`` the optional tenant. The
 user ``admin`` is put in the static ``admin`` role, which the seeder gave every permission.

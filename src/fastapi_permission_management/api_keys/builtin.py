@@ -28,7 +28,13 @@ LAST_USED_THROTTLE = timedelta(minutes=1)
 
 def resolve_store(source: ApiKeySource, ctx: Any) -> ApiKeyStore:
     if source is None:
-        from sqlalchemy.ext.asyncio import AsyncSession
+        try:
+            from sqlalchemy.ext.asyncio import AsyncSession
+        except ImportError as exc:
+            raise ImportError(
+                "The default API key store needs SQLAlchemy: "
+                'pip install "fastapi-permission-management[sqlalchemy]"'
+            ) from exc
 
         from fastapi_permission_management.api_keys.sqlalchemy import SqlAlchemyApiKeyStore
 

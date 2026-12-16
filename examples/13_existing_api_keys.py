@@ -5,6 +5,7 @@ as is. ``api_key_principal_from`` turns whatever it returns into a client princi
 existing scopes become roles. ``first_principal`` accepts a demo user *or* a key on every route.
 
 Run:  uvicorn examples.13_existing_api_keys:app --reload
+Needs: pip install "fastapi-permission-management[sqlalchemy]" aiosqlite
 
 Try it (header auth for users is for demos only):
   curl -i localhost:8000/reports                              # 401 no credential

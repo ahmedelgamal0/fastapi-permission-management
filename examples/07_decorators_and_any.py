@@ -1,6 +1,7 @@
 """Shows ``@permission_required``, ``require_any_permission`` and ``require_all=False``.
 
 Run:  uvicorn examples.07_decorators_and_any:app --reload
+Needs: pip install "fastapi-permission-management[sqlalchemy]" aiosqlite
 
 Roles: ``editor`` holds Blog.Edit, ``moderator`` holds Blog.Moderate, ``admin`` holds all.
 Header auth is for demos only: ``X-User`` and ``X-Roles``.

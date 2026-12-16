@@ -20,6 +20,8 @@ async def reports() -> dict[str, str]:
 pip install "fastapi-permission-management[sqlalchemy]"
 ```
 
+A plain `pip install fastapi-permission-management` installs the core only, without SQLAlchemy.
+
 Continue with [Getting started](getting-started.md) for a complete runnable app.
 
 ## Features

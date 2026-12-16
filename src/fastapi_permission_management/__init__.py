@@ -86,8 +86,8 @@ if TYPE_CHECKING:
 
 
 def __getattr__(name: str) -> Any:
-    # Lazy so that importing the package never imports SQLAlchemy (it becomes an optional
-    # extra in 1.0); only touching ``SqlAlchemyBackend`` does.
+    # Lazy so that importing the package never imports SQLAlchemy (it is an optional
+    # extra); only touching ``SqlAlchemyBackend`` does.
     if name == "SqlAlchemyBackend":
         from fastapi_permission_management.stores.sqlalchemy import SqlAlchemyBackend
 
@@ -105,6 +105,10 @@ def __getattr__(name: str) -> Any:
 
         return PiccoloBackend
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted({*globals(), *__all__})
 
 
 try:
