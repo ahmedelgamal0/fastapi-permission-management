@@ -4,6 +4,7 @@
 
 [![PyPI](https://img.shields.io/pypi/v/fastapi-permission-management)](https://pypi.org/project/fastapi-permission-management/)
 [![Python](https://img.shields.io/pypi/pyversions/fastapi-permission-management)](https://pypi.org/project/fastapi-permission-management/)
+[![Documentation](https://img.shields.io/badge/docs-GitHub%20Pages-blue)](https://ahmedelgamal0.github.io/fastapi-permission-management/)
 [![CI](https://github.com/ahmedelgamal0/fastapi-permission-management/actions/workflows/ci.yml/badge.svg)](https://github.com/ahmedelgamal0/fastapi-permission-management/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/ahmedelgamal0/fastapi-permission-management/blob/main/LICENSE)
 [![Typed: mypy strict](https://img.shields.io/badge/typed-mypy%20strict-blue.svg)](https://github.com/ahmedelgamal0/fastapi-permission-management/blob/main/pyproject.toml)
@@ -195,6 +196,7 @@ The full design is in [ARCHITECTURE.md](https://github.com/ahmedelgamal0/fastapi
 
 ## Documentation
 
+Read the full documentation site: <https://ahmedelgamal0.github.io/fastapi-permission-management/>
 - [Defining permissions](https://github.com/ahmedelgamal0/fastapi-permission-management/blob/main/docs/guide/defining-permissions.md)
 - [Protecting routes](https://github.com/ahmedelgamal0/fastapi-permission-management/blob/main/docs/guide/protecting-routes.md): decorators, service checks, startup scan, mounted sub-apps
 - [Existing apps](https://github.com/ahmedelgamal0/fastapi-permission-management/blob/main/docs/guide/existing-apps.md): `role_source`

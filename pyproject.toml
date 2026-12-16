@@ -34,7 +34,7 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://github.com/ahmedelgamal0/fastapi-permission-management"
-Documentation = "https://github.com/ahmedelgamal0/fastapi-permission-management/tree/main/docs/guide"
+Documentation = "https://ahmedelgamal0.github.io/fastapi-permission-management/"
 Repository = "https://github.com/ahmedelgamal0/fastapi-permission-management"
 Issues = "https://github.com/ahmedelgamal0/fastapi-permission-management/issues"
 Changelog = "https://github.com/ahmedelgamal0/fastapi-permission-management/releases"
@@ -66,6 +66,8 @@ dev = [
     "fastapi-users[sqlalchemy]>=13",
     "httpx>=0.27",
     "mongomock-motor>=0.0.30",
+    "mkdocs-material>=9.5",
+    "mkdocstrings[python]>=0.26",
     "mypy>=1.10",
     "pytest>=8",
     "pytest-asyncio>=0.23",
@@ -87,6 +89,9 @@ packages = ["src/fastapi_permission_management"]
 [tool.ruff]
 line-length = 100
 target-version = "py310"
+# These pages only hold pymdownx.snippets includes (``--8<-- "file"``) in python fences, which
+# the markdown code formatter would mangle.
+extend-exclude = ["docs/examples.md", "docs/getting-started.md"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "ASYNC", "SIM", "RUF"]

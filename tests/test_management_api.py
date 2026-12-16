@@ -709,6 +709,15 @@ async def test_me_anonymous_is_401(env: Env) -> None:
     assert (await env.client.get(ME, params={"names": "Book.Other"})).status_code == 401
 
 
+async def test_me_error_responses_are_not_cached(env: Env) -> None:
+    anonymous = await env.client.get(ME)
+    assert anonymous.status_code == 401
+    assert anonymous.headers["cache-control"] == "private, no-store"
+    bad = await env.client.get(ME, params={"names": "Nope"}, headers=as_("bob"))
+    assert bad.status_code == 422
+    assert bad.headers["cache-control"] == "private, no-store"
+
+
 async def test_me_names_returns_flags_and_422_for_unknown(env: Env) -> None:
     await put_grant(env, "admin", "bob", "Book.Other", True)
     resp = await env.client.get(

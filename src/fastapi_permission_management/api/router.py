@@ -54,6 +54,7 @@ _REQUIRE_ROLES = Depends(require_permission(_N.ROLES))
 _REQUIRE_ROLES_CREATE = Depends(require_permission(_N.ROLES_CREATE))
 _REQUIRE_ROLES_UPDATE = Depends(require_permission(_N.ROLES_UPDATE))
 _REQUIRE_ROLES_DELETE = Depends(require_permission(_N.ROLES_DELETE))
+_NO_STORE = {"Cache-Control": "private, no-store"}
 
 
 def _module(request: Request) -> PermissionsModule:
@@ -188,8 +189,10 @@ def get_permissions_router(role_source: RoleSource = "principal") -> APIRouter:
     ) -> GrantedPermissionsDto | dict[str, bool]:
         """The calling principal's granted permissions; needs only authentication."""
         if principal is None or not _is_authenticated(principal):
-            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated.")
-        response.headers["Cache-Control"] = "private, no-store"
+            raise HTTPException(
+                status.HTTP_401_UNAUTHORIZED, "Not authenticated.", headers=_NO_STORE
+            )
+        response.headers.update(_NO_STORE)
         module = _module(request)
         checker = module.create_checker(session)
         if names is None:
@@ -197,7 +200,7 @@ def get_permissions_router(role_source: RoleSource = "principal") -> APIRouter:
         try:
             return await checker.is_granted_many(principal, names)
         except PermissionNotDefinedError as exc:
-            raise HTTPException(422, str(exc)) from exc
+            raise HTTPException(422, str(exc), headers=_NO_STORE) from exc
 
     @router.put("/permissions", status_code=status.HTTP_204_NO_CONTENT, tags=perm_tag)
     async def update_permissions(
