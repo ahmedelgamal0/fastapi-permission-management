@@ -1,6 +1,7 @@
 """Shows granting a permission to one user (provider ``U``) on top of role grants, then revoking.
 
 Run:  uvicorn examples.05_user_grants:app --reload
+Needs: pip install "fastapi-permission-management[sqlalchemy]" aiosqlite
 
 The ``reader`` role holds ``Notes.Read``. Header auth is for demos only: ``X-User`` and ``X-Roles``.
 Revoking is the same call with ``"is_granted": false``; it removes only the user grant.

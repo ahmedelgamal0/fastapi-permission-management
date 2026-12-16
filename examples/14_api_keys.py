@@ -4,6 +4,7 @@ Keys look like ``fpm_<prefix>_<secret>``; only a hash is stored and the full key
 once. Grants go to the key's client id exactly as in mode A (provider ``C``).
 
 Run:  uvicorn examples.14_api_keys:app --reload
+Needs: pip install "fastapi-permission-management[sqlalchemy]" aiosqlite
 
 Try it (the admin's X-Roles header is a demo stand-in for real user auth):
   A=localhost:8000/api/permission-management; J="content-type: application/json"

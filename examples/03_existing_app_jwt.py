@@ -1,7 +1,7 @@
 """Shows drop-in permissions for an app that already authenticates with JWTs carrying roles.
 
 Run:  JWT_SECRET=change-me uvicorn examples.03_existing_app_jwt:app --reload
-
+Needs: pip install "fastapi-permission-management[sqlalchemy]" aiosqlite
 Roles come from the token's ``roles`` claim (``role_source="principal"``).
 
 .. warning::

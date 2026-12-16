@@ -1,6 +1,7 @@
 """Shows host vs tenants: HOST-only and TENANT-only permissions, and per-tenant isolation.
 
 Run:  uvicorn examples.04_multi_tenant:app --reload
+Needs: pip install "fastapi-permission-management[sqlalchemy]" aiosqlite
 
 The host and the tenants ``acme`` and ``globex`` are seeded, so each has its own ``admin`` role.
 Header auth is for demos only: ``X-User``, ``X-Roles`` and ``X-Tenant`` (absent means the host).

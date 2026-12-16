@@ -29,7 +29,6 @@ from fastapi_permission_management.events import (
     UserRolesChanged,
 )
 from fastapi_permission_management.principal import CurrentPrincipal
-from fastapi_permission_management.stores.sqlalchemy import SqlAlchemyBackend
 from fastapi_permission_management.value_providers import USER_PROVIDER
 
 if TYPE_CHECKING:
@@ -39,8 +38,6 @@ if TYPE_CHECKING:
     from fastapi_permission_management.setup import PermissionsModule
     from fastapi_permission_management.stores.backend import StorageBackend
     from fastapi_permission_management.stores.sqlalchemy import SqlAlchemySession
-
-_DEFAULT_BACKEND = SqlAlchemyBackend()
 
 try:
     import fastapi_users as _fastapi_users  # noqa: F401
@@ -131,7 +128,11 @@ class PermissionsUserManagerMixin:
 
     def _permissions_backend(self) -> StorageBackend[Any]:
         module = type(self).permissions_module
-        return module.backend if module is not None else _DEFAULT_BACKEND
+        if module is not None:
+            return module.backend
+        from fastapi_permission_management.stores.sqlalchemy import SqlAlchemyBackend
+
+        return SqlAlchemyBackend()
 
     def _permissions_cache(self) -> PermissionCache | None:
         cache = type(self).permissions_cache

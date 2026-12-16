@@ -109,11 +109,11 @@ transaction when a statement fails, so a store that swallows an expected unique 
 the insert in a savepoint (`begin_nested()` in SQLAlchemy). A SQL backend's `add` must pass
 `tests/test_postgres_transactions.py`.
 
-## Upgrading to 1.0
+## Upgrading from 0.x
 
-SQLAlchemy is becoming an optional extra, so users of other backends (Beanie, Tortoise, Piccolo) don't have to install it.
+In 1.0.0 SQLAlchemy stopped being a core dependency, so users of other backends (Beanie, Tortoise, Piccolo, InMemory) no longer install it.
 
-**Now (0.3.x), nothing breaks.** There is a new `[sqlalchemy]` extra, but SQLAlchemy is still a core dependency, so a plain `pip install fastapi-permission-management` keeps working. `import fastapi_permission_management` no longer imports `sqlalchemy`: `fastapi_permission_management.SqlAlchemyBackend` is loaded lazily. `SqlAlchemyBackend` is still the default backend.
+**What changed:** a plain `pip install fastapi-permission-management` no longer installs SQLAlchemy. `import fastapi_permission_management` never imports it; `fastapi_permission_management.SqlAlchemyBackend` is loaded lazily. `SqlAlchemyBackend` is still the default backend, resolved when `setup_permissions` runs.
 
 **What to do:** if you use the SQL backend, change your install to
 
@@ -121,6 +121,8 @@ SQLAlchemy is becoming an optional extra, so users of other backends (Beanie, To
 pip install "fastapi-permission-management[sqlalchemy]"
 ```
 
-**In 1.0.0 (breaking):** `sqlalchemy` leaves the core dependencies. Using `SqlAlchemyBackend` (explicitly or as the default) without SQLAlchemy installed raises an `ImportError` naming the extra.
+Using `SqlAlchemyBackend` (explicitly or as the default) without SQLAlchemy installed raises:
 
-**Why no runtime warning?** pip does not record which extras were requested in the installed metadata, so the package cannot tell `pip install pkg[sqlalchemy]` from `pip install pkg`. A warning would fire for people who already did the right thing, so the notice lives in the docs and release notes instead.
+```text
+ImportError: SqlAlchemyBackend needs SQLAlchemy: pip install "fastapi-permission-management[sqlalchemy]"
+```

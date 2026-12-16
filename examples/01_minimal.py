@@ -1,6 +1,7 @@
 """Shows the smallest possible app: one permission, roles from the principal, one route.
 
 Run:  uvicorn examples.01_minimal:app --reload
+Needs: pip install "fastapi-permission-management[sqlalchemy]" aiosqlite
 
 Try it (header auth is for demos only):
   curl -i localhost:8000/reports                        # 401 no principal

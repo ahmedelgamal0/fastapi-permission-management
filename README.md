@@ -37,7 +37,7 @@ async def reports() -> dict[str, str]:
 
 ```bash
 pip install "fastapi-permission-management[sqlalchemy]"      # SQL backend (the default)
-pip install fastapi-permission-management                    # core only (still installs SQLAlchemy until 1.0)
+pip install fastapi-permission-management                    # core only (no SQLAlchemy; use with InMemory, Beanie, Tortoise or Piccolo)
 pip install "fastapi-permission-management[redis]"           # optional Redis cache
 pip install "fastapi-permission-management[fastapi-users]"   # optional fastapi-users integration
 pip install "fastapi-permission-management[auditlog-fastapi]"   # optional auditlog-fastapi adapter (Python 3.11+)
@@ -45,7 +45,7 @@ pip install "fastapi-permission-management[auditlog-fastapi]"   # optional audit
 
 You also need an async SQLAlchemy driver (for example `aiosqlite` or `asyncpg`). Python 3.10+.
 
-**Upgrading to 1.0:** SQLAlchemy will become an optional extra. Today a plain `pip install` still pulls it in, but from 1.0 SQL users must install `fastapi-permission-management[sqlalchemy]`. Do it now to be ready; see [Storage backends](https://github.com/ahmedelgamal0/fastapi-permission-management/blob/main/docs/guide/storage-backends.md#upgrading-to-10).
+**Upgrading from 0.x:** SQLAlchemy is no longer a core dependency. SQL users run `pip install "fastapi-permission-management[sqlalchemy]"`; without it, the SQLAlchemy backend (including as the default) raises `ImportError: SqlAlchemyBackend needs SQLAlchemy: pip install "fastapi-permission-management[sqlalchemy]"`. See [Storage backends](https://github.com/ahmedelgamal0/fastapi-permission-management/blob/main/docs/guide/storage-backends.md#upgrading-from-0x).
 
 ## Quick start
 

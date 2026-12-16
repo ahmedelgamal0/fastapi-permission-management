@@ -1,6 +1,7 @@
 """Shows the built-in permission flags endpoint for a frontend and checks inside a route.
 
 Run:  uvicorn examples.06_ui_flags:app --reload
+Needs: pip install "fastapi-permission-management[sqlalchemy]" aiosqlite
 
 ``GET /api/permissions/me`` returns ``{"granted": ["BookStore.Books", ...]}`` so a UI can show
 or hide buttons; ``?names=...`` returns ``{"BookStore.Books.Create": true}`` for just those

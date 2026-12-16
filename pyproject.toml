@@ -29,7 +29,6 @@ classifiers = [
 dependencies = [
     "fastapi>=0.110",
     "pydantic>=2.5",
-    "sqlalchemy[asyncio]>=2.0",
 ]
 
 [project.urls]
@@ -60,6 +59,7 @@ piccolo = [
 
 [dependency-groups]
 dev = [
+    "sqlalchemy[asyncio]>=2.0",
     "aiosqlite>=0.20",
     "auditlog-fastapi>=0.3; python_version >= '3.11'",
     "asyncpg>=0.32.0",
