@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from fastapi_permission_management.cache import PermissionCache
 from fastapi_permission_management.checker import _side_matches
 from fastapi_permission_management.definition_manager import PermissionDefinitionManager
+from fastapi_permission_management.events import EventBuffer, RoleCreated
 from fastapi_permission_management.manager import PermissionManager
 from fastapi_permission_management.stores.base import PermissionGrantStore, Role, RoleStore
 from fastapi_permission_management.value_providers import ROLE_PROVIDER
@@ -32,7 +33,8 @@ class PermissionDataSeeder:
     seeding (``tenant_id=None``) skips tenant-only permissions and tenant seeding skips
     host-only ones. Seeding is idempotent, so run it on every startup or after adding
     permissions. Existing admin grant rows, including Prohibited ones, are never overridden.
-    Like the stores it only flushes; the caller commits.
+    Like the stores it only flushes; the caller commits. With an ``events`` buffer it records
+    ``RoleCreated`` / ``PermissionGranted``; flush the buffer after the commit.
     """
 
     def __init__(
@@ -44,11 +46,13 @@ class PermissionDataSeeder:
         *,
         admin_role: str = "admin",
         static_roles: Sequence[str] = (),
+        events: EventBuffer | None = None,
     ) -> None:
         self._definitions = definitions
         self._roles = role_store
         self._grants = grant_store
-        self._manager = PermissionManager(definitions, grant_store, cache)
+        self._manager = PermissionManager(definitions, grant_store, cache, events)
+        self._events = events
         self._admin_role = admin_role
         self._static_roles = list(dict.fromkeys([admin_role, *static_roles]))
 
@@ -57,7 +61,15 @@ class PermissionDataSeeder:
         created: list[str] = []
         for name in self._static_roles:
             if await self._roles.get_by_name(name, tenant_id) is None:
-                await self._roles.add(Role(name=name, tenant_id=tenant_id, is_static=True))
+                role = await self._roles.add(Role(name=name, tenant_id=tenant_id, is_static=True))
+                if self._events is not None:
+                    self._events.record(
+                        RoleCreated,
+                        tenant_id=tenant_id,
+                        role_id=role.id,
+                        name=role.name,
+                        is_static=True,
+                    )
                 created.append(name)
 
         existing = {

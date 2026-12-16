@@ -21,7 +21,9 @@ from fastapi.testclient import TestClient
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 API = "/api/permission-management"
-ALL_EXAMPLES = sorted(p.stem for p in EXAMPLES.glob("[0-9][0-9]_*.py"))
+ALL_FILES = sorted(p.stem for p in EXAMPLES.glob("[0-9][0-9]_*.py"))
+# auditlog-fastapi (example 15) needs Python 3.11+, so the example cannot even be imported on 3.10.
+ALL_EXAMPLES = [n for n in ALL_FILES if n != "15_audit_log" or sys.version_info >= (3, 11)]
 
 
 def load_example(name: str) -> ModuleType:
@@ -75,8 +77,25 @@ def jwt_secret(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ADMIN_PASSWORD", "admin-password-123")
 
 
-def test_gallery_has_the_fourteen_examples() -> None:
-    assert len(ALL_EXAMPLES) == 14
+@pytest.fixture(autouse=True)
+def audit_storage(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Example 15 configures auditlog-fastapi's global storage: give each test a fresh one."""
+    monkeypatch.setenv("AUDIT_DSN", f"sqlite+aiosqlite:///{tmp_path / 'audit.db'}")
+    if sys.version_info >= (3, 11):
+        from auditlog_fastapi.config import _registry
+
+        _registry.clear()
+
+
+def test_gallery_has_the_fifteen_examples() -> None:
+    assert len(ALL_FILES) == 15
+
+
+@pytest.mark.skipif(
+    sys.version_info >= (3, 11), reason="auditlog-fastapi is installed on Python 3.11+"
+)
+def test_15_audit_log_skipped_on_python_310() -> None:
+    assert "15_audit_log" not in ALL_EXAMPLES
 
 
 @pytest.mark.parametrize("name", ALL_EXAMPLES)
@@ -484,3 +503,62 @@ async def test_14_api_keys_create_grant_use_revoke() -> None:
         assert (await c.get("/reports", headers=script)).status_code == 200  # served from cache
         assert (await c.delete(f"{API}/api-keys/{key_id}", headers=admin)).status_code == 204
         assert (await c.get("/reports", headers=script)).status_code == 401
+
+
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="auditlog-fastapi requires Python 3.11+")
+async def test_15_audit_log_grant_shows_up_in_audit_log() -> None:
+    module = load_example("15_audit_log")
+    async with running_module(module) as c:
+        admin = hdr("alice", "admin")
+        params = {"provider_name": "R", "provider_key": "editor"}
+        put = await c.put(
+            f"{API}/permissions", params=params, headers=admin, **grant_body("Reports.View")
+        )
+        assert put.status_code == 204
+        assert (await c.get("/reports", headers=hdr("bob", "viewer"))).status_code == 403
+
+        entries = (await c.get("/audit-logs", params={"action": "permission.granted"})).json()
+        # The startup seeding granted permissions too, but outside a request: no audit entry.
+        assert len(entries) == 1
+        entry = entries[0]
+        assert (entry["resource_type"], entry["resource_id"]) == ("permission", "Reports.View")
+        assert entry["user_id"] == "alice"
+        [event] = entry["extra"]["permission_events"]
+        assert event["type"] == "PermissionGranted"
+        assert event["provider_name"] == "R" and event["provider_key"] == "editor"
+        assert event["tenant_id"] is None
+        assert event["actor"] == {"user_id": "alice", "client_id": None}
+    await module.engine.dispose()
+
+
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="auditlog-fastapi requires Python 3.11+")
+async def test_15_audit_log_multi_grant_and_role_rename_keep_every_event() -> None:
+    module = load_example("15_audit_log")
+    async with running_module(module) as c:
+        admin = hdr("alice", "admin")
+        params = {"provider_name": "R", "provider_key": "editor"}
+        body = [{"name": "Reports.View", "is_granted": True}]
+        body += [{"name": "PermissionManagement.Roles", "is_granted": True}]
+        assert (
+            await c.put(f"{API}/permissions", params=params, headers=admin, json=body)
+        ).status_code == 204
+        entries = (await c.get("/audit-logs", params={"action": "permission.granted"})).json()
+        [entry] = entries
+        names = [e["name"] for e in entry["extra"]["permission_events"]]
+        assert names == ["Reports.View", "PermissionManagement.Roles"]
+
+        role = (await c.post(f"{API}/roles", headers=admin, json={"name": "editor"})).json()
+        rename = await c.put(f"{API}/roles/{role['id']}", headers=admin, json={"name": "writer"})
+        assert rename.status_code == 200, rename.text
+        [entry] = (await c.get("/audit-logs", params={"action": "permission.changed"})).json()
+        types = [e["type"] for e in entry["extra"]["permission_events"]]
+        assert types == [
+            "RoleUpdated",
+            "PermissionRevoked",
+            "PermissionGranted",
+            "PermissionRevoked",
+            "PermissionGranted",
+        ]
+        # RoleUpdated is first, so the rename is audited as the role
+        assert (entry["resource_type"], entry["resource_id"]) == ("role", role["id"])
+    await module.engine.dispose()

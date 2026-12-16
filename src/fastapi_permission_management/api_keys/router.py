@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
 from fastapi_permission_management.api.permissions import PermissionManagementPermissionNames
+from fastapi_permission_management.api.router import _commit
 from fastapi_permission_management.api_keys.builtin import (
     ApiKeySource,
     _usable,
@@ -18,6 +19,7 @@ from fastapi_permission_management.api_keys.builtin import (
 )
 from fastapi_permission_management.api_keys.store import ApiKey, ApiKeyStore
 from fastapi_permission_management.dependencies import _session_placeholder, require_permission
+from fastapi_permission_management.events import ApiKeyCreated, ApiKeyRevoked
 from fastapi_permission_management.principal import CurrentPrincipal
 from fastapi_permission_management.value_providers import CLIENT_PROVIDER
 
@@ -186,7 +188,16 @@ def api_keys_router(*, store: ApiKeySource = None) -> APIRouter:
             owner_user_id=principal.user_id,
             expires_at=expires_at,
         )
-        await module.backend.commit(session)
+        events = module.events.buffer(principal)
+        events.record(
+            ApiKeyCreated,
+            tenant_id=key.tenant_id,
+            key_id=key.id,
+            prefix=key.prefix,
+            client_id=key.client_id,
+            name=key.name,
+        )
+        await _commit(session, module, {(CLIENT_PROVIDER, key.client_id)}, key.tenant_id, events)
         return ApiKeyCreatedDto(**_dto(key).model_dump(), key=full_key)
 
     @router.get("/api-keys", response_model=list[ApiKeyDto], tags=tags)
@@ -205,14 +216,21 @@ def api_keys_router(*, store: ApiKeySource = None) -> APIRouter:
         session: Any = Depends(_session_placeholder),
     ) -> Response:
         module = _module(request)
-        key = await resolve_store(store, session).revoke(
-            key_id, principal.tenant_id, datetime.now(timezone.utc)
-        )
+        key_store = resolve_store(store, session)
+        key = await key_store.get(key_id, principal.tenant_id)
         if key is None:  # unknown id, or another tenant's key
             raise HTTPException(status.HTTP_404_NOT_FOUND, "API key not found.")
-        await module.backend.commit(session)
-        if module.cache is not None:
-            await module.cache.invalidate(CLIENT_PROVIDER, key.client_id, key.tenant_id)
+        # Revoking is idempotent; only a call that really revoked an active key emits an event.
+        events = module.events.buffer(principal)
+        if await key_store.revoke(key_id, principal.tenant_id, datetime.now(timezone.utc)):
+            events.record(
+                ApiKeyRevoked,
+                tenant_id=key.tenant_id,
+                key_id=key.id,
+                prefix=key.prefix,
+                client_id=key.client_id,
+            )
+        await _commit(session, module, {(CLIENT_PROVIDER, key.client_id)}, key.tenant_id, events)
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     return router

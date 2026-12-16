@@ -30,6 +30,13 @@ from fastapi_permission_management.dependencies import (
     _session_placeholder,
     require_permission,
 )
+from fastapi_permission_management.events import (
+    EventBuffer,
+    RoleCreated,
+    RoleDeleted,
+    RoleUpdated,
+    UserRolesChanged,
+)
 from fastapi_permission_management.exceptions import (
     PermissionNotDefinedError,
     PermissionSideMismatchError,
@@ -71,12 +78,18 @@ async def _commit(
     module: PermissionsModule,
     keys: set[tuple[str, str]],
     tenant_id: str | None,
+    events: EventBuffer | None = None,
 ) -> None:
-    """Commit, then invalidate again so a read between write and commit cannot stick."""
+    """Commit, then invalidate again so a read between write and commit cannot stick.
+
+    The recorded events are delivered last, only once the commit succeeded.
+    """
     await module.backend.commit(session)
     if module.cache is not None:
         for provider_name, provider_key in keys:
             await module.cache.invalidate(provider_name, provider_key, tenant_id)
+    if events is not None:
+        await events.flush()
 
 
 async def _rollback(
@@ -196,7 +209,8 @@ def get_permissions_router(role_source: RoleSource = "principal") -> APIRouter:
         session: Any = Depends(_session_placeholder),
     ) -> Response:
         module = _module(request)
-        manager = module.create_manager(session)
+        events = module.events.buffer(principal)
+        manager = module.create_manager(session, events=events)
         allowed = [p.name for p in module.create_providers(session)]
         if provider_name not in allowed:
             raise HTTPException(422, f"Unknown provider '{provider_name}'. Allowed: {allowed}.")
@@ -215,7 +229,7 @@ def get_permissions_router(role_source: RoleSource = "principal") -> APIRouter:
             if module.cache is not None:
                 await module.cache.invalidate(provider_name, provider_key, principal.tenant_id)
             raise HTTPException(422, str(exc)) from exc
-        await _commit(session, module, {(provider_name, provider_key)}, principal.tenant_id)
+        await _commit(session, module, {(provider_name, provider_key)}, principal.tenant_id, events)
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @router.get("/roles", response_model=list[RoleDto], tags=role_tag)
@@ -248,7 +262,16 @@ def get_permissions_router(role_source: RoleSource = "principal") -> APIRouter:
             created = await store.add(role)
         except ValueError as exc:
             raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
-        await module.backend.commit(session)
+        events = module.events.buffer(principal)
+        events.record(
+            RoleCreated,
+            tenant_id=principal.tenant_id,
+            role_id=created.id,
+            name=created.name,
+            is_default=created.is_default,
+            is_public=created.is_public,
+        )
+        await _commit(session, module, set(), principal.tenant_id, events)
         return _role_dto(created)
 
     @router.put("/roles/{role_id}", response_model=RoleDto, tags=role_tag)
@@ -262,7 +285,8 @@ def get_permissions_router(role_source: RoleSource = "principal") -> APIRouter:
         module = _module(request)
         tenant_id = principal.tenant_id
         role = await _get_tenant_role(session, module, role_id, tenant_id)
-        old_name = role.name
+        old_name, old_default, old_public = role.name, role.is_default, role.is_public
+        events = module.events.buffer(principal)
         if role.is_static and body.name != old_name:
             raise HTTPException(status.HTTP_409_CONFLICT, "Static roles cannot be renamed.")
         role.name, role.is_default, role.is_public = body.name, body.is_default, body.is_public
@@ -281,7 +305,7 @@ def get_permissions_router(role_source: RoleSource = "principal") -> APIRouter:
                 # provider ignores store-assigned names without a role) and re-running the
                 # rename repairs it.
                 keys = {(ROLE_PROVIDER, old_name), (ROLE_PROVIDER, body.name)}
-                manager = module.create_manager(session)
+                manager = module.create_manager(session, events=events)
                 for info in await manager.get_all(ROLE_PROVIDER, old_name, tenant_id):
                     if info.is_granted:  # revoke before grant: a failure loses access, never adds
                         await manager.revoke(info.name, ROLE_PROVIDER, old_name, tenant_id)
@@ -296,7 +320,26 @@ def get_permissions_router(role_source: RoleSource = "principal") -> APIRouter:
         except BaseException:
             await _rollback(session, module, keys, tenant_id)  # no half-moved state
             raise
-        await _commit(session, module, keys, tenant_id)
+        if (updated.name, updated.is_default, updated.is_public) != (
+            old_name,
+            old_default,
+            old_public,
+        ):
+            # First in the buffer (it is empty before the move), ahead of the moved grants'
+            # events, so a rename is audited as the role.
+            events.record_at(
+                0,
+                RoleUpdated,
+                tenant_id=tenant_id,
+                role_id=updated.id,
+                old_name=old_name,
+                new_name=updated.name,
+                old_is_default=old_default,
+                new_is_default=updated.is_default,
+                old_is_public=old_public,
+                new_is_public=updated.is_public,
+            )
+        await _commit(session, module, keys, tenant_id, events)
         return _role_dto(updated)
 
     @router.delete("/roles/{role_id}", status_code=status.HTTP_204_NO_CONTENT, tags=role_tag)
@@ -312,22 +355,24 @@ def get_permissions_router(role_source: RoleSource = "principal") -> APIRouter:
         if role.is_static:
             raise HTTPException(status.HTTP_409_CONFLICT, "Static roles cannot be deleted.")
         keys = {(ROLE_PROVIDER, role.name)}
+        events = module.events.buffer(principal)
         try:
             # Grants and members go first, the role last: on a backend without transactions a
             # failure midway then cannot leave users pointing at a deleted role. Dropping them
             # also means a role later created with the same name starts empty.
-            manager = module.create_manager(session)
+            manager = module.create_manager(session, events=events)
             for info in await manager.get_all(ROLE_PROVIDER, role.name, tenant_id):
                 if info.is_granted:
                     await manager.revoke(info.name, ROLE_PROVIDER, role.name, tenant_id)
             await module.create_user_role_store(session).remove_role_from_all_users(
                 role.name, tenant_id
             )
-            await module.create_role_store(session).delete(role.id)
+            if await module.create_role_store(session).delete(role.id):
+                events.record(RoleDeleted, tenant_id=tenant_id, role_id=role.id, name=role.name)
         except BaseException:
             await _rollback(session, module, keys, tenant_id)
             raise
-        await _commit(session, module, keys, tenant_id)
+        await _commit(session, module, keys, tenant_id, events)
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     if role_source in ("store", "both"):
@@ -356,8 +401,21 @@ def get_permissions_router(role_source: RoleSource = "principal") -> APIRouter:
             if unknown:
                 raise HTTPException(422, f"Unknown roles: {', '.join(unknown)}.")
             store = module.create_user_role_store(session)
+            before = await store.get_roles(user_id, principal.tenant_id)
             await store.set_roles(user_id, principal.tenant_id, body.roles)
-            await module.backend.commit(session)
+            after = set(body.roles)
+            added = tuple(sorted(after - set(before)))
+            removed = tuple(sorted(set(before) - after))
+            events = module.events.buffer(principal)
+            if added or removed:
+                events.record(
+                    UserRolesChanged,
+                    tenant_id=principal.tenant_id,
+                    user_id=user_id,
+                    added=added,
+                    removed=removed,
+                )
+            await _commit(session, module, set(), principal.tenant_id, events)
             return UserRolesDto(roles=await store.get_roles(user_id, principal.tenant_id))
 
     return router

@@ -39,6 +39,7 @@ pip install "fastapi-permission-management[sqlalchemy]"      # SQL backend (the 
 pip install fastapi-permission-management                    # core only (still installs SQLAlchemy until 1.0)
 pip install "fastapi-permission-management[redis]"           # optional Redis cache
 pip install "fastapi-permission-management[fastapi-users]"   # optional fastapi-users integration
+pip install "fastapi-permission-management[auditlog-fastapi]"   # optional auditlog-fastapi adapter (Python 3.11+)
 ```
 
 You also need an async SQLAlchemy driver (for example `aiosqlite` or `asyncpg`). Python 3.10+.
@@ -158,6 +159,7 @@ Each one is a single runnable file, tested in CI. Header auth in them is for dem
 | [`08_fastapi_users.py`](https://github.com/ahmedelgamal0/fastapi-permission-management/blob/main/examples/08_fastapi_users.py) | Roles on top of fastapi-users: register, 403, an admin assigns a role, 200 |
 | [`13_existing_api_keys.py`](https://github.com/ahmedelgamal0/fastapi-permission-management/blob/main/examples/13_existing_api_keys.py) | API keys you already have, plugged in as clients ([guide](https://github.com/ahmedelgamal0/fastapi-permission-management/blob/main/docs/guide/api-keys.md)) |
 | [`14_api_keys.py`](https://github.com/ahmedelgamal0/fastapi-permission-management/blob/main/examples/14_api_keys.py) | Built-in API keys: create, grant, use, revoke |
+| [`15_audit_log.py`](https://github.com/ahmedelgamal0/fastapi-permission-management/blob/main/examples/15_audit_log.py) | Permission events in auditlog-fastapi's audit log (Python 3.11+, [guide](https://github.com/ahmedelgamal0/fastapi-permission-management/blob/main/docs/guide/events-and-audit.md)) |
 
 ## How it works
 
@@ -203,6 +205,7 @@ The full design is in [ARCHITECTURE.md](https://github.com/ahmedelgamal0/fastapi
 - [Database and Alembic](https://github.com/ahmedelgamal0/fastapi-permission-management/blob/main/docs/guide/database-and-alembic.md)
 - [Caching](https://github.com/ahmedelgamal0/fastapi-permission-management/blob/main/docs/guide/caching.md)
 - [fastapi-users](https://github.com/ahmedelgamal0/fastapi-permission-management/blob/main/docs/guide/fastapi-users.md)
+- [Events and audit log](https://github.com/ahmedelgamal0/fastapi-permission-management/blob/main/docs/guide/events-and-audit.md): handlers for every change, optional auditlog-fastapi adapter
 
 ## Contributing
 

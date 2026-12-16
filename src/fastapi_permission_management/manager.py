@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from fastapi_permission_management.cache import PermissionCache
 from fastapi_permission_management.checker import _side_matches
 from fastapi_permission_management.definition_manager import PermissionDefinitionManager
+from fastapi_permission_management.events import EventBuffer, PermissionGranted, PermissionRevoked
 from fastapi_permission_management.exceptions import PermissionSideMismatchError
 from fastapi_permission_management.stores.base import PermissionGrant, PermissionGrantStore
 
@@ -33,6 +34,10 @@ class PermissionManager:
 
     ``tenant_id=None`` is the host. Every write invalidates the cache entries of exactly the
     affected ``(provider_name, provider_key, tenant_id)``.
+
+    With an ``events`` buffer, every real change records a ``PermissionGranted`` /
+    ``PermissionRevoked``; a no-op (already granted, nothing to revoke) records nothing. The
+    caller flushes the buffer after committing.
     """
 
     def __init__(
@@ -40,10 +45,12 @@ class PermissionManager:
         definitions: PermissionDefinitionManager,
         grant_store: PermissionGrantStore,
         cache: PermissionCache | None = None,
+        events: EventBuffer | None = None,
     ) -> None:
         self._definitions = definitions
         self._grants = grant_store
         self._cache = cache
+        self._events = events
 
     async def get_all(
         self, provider_name: str, provider_key: str, tenant_id: str | None = None
@@ -82,10 +89,15 @@ class PermissionManager:
             raise PermissionSideMismatchError(name, tenant_id)
         grant = PermissionGrant(name, provider_name, provider_key, tenant_id)
         try:
-            if is_granted:
-                await self._grants.add(grant)
-            else:
-                await self._grants.delete(grant)
+            changed = await (self._grants.add(grant) if is_granted else self._grants.delete(grant))
+            if changed and self._events is not None:
+                self._events.record(
+                    PermissionGranted if is_granted else PermissionRevoked,
+                    tenant_id=tenant_id,
+                    name=name,
+                    provider_name=provider_name,
+                    provider_key=provider_key,
+                )
         finally:
             if self._cache is not None:
                 await self._cache.invalidate(provider_name, provider_key, tenant_id)
