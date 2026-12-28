@@ -30,7 +30,7 @@ async def reports() -> dict[str, str]:
 - **Roles, users and clients.** Grants live per provider; any prohibition denies, any grant allows.
 - **Multi-tenant.** Host vs tenant data is isolated, and permissions can be host-only or tenant-only.
 - **Management API included.** An optional router to list, grant and revoke permissions and manage roles, plus `GET /permissions/me` so a frontend can show or hide UI.
-- **Cached, with exact invalidation.** In-memory or Redis; every write invalidates just the affected entries.
+- **Cached, with exact invalidation.** In-memory or Redis; every write invalidates just the affected entries. With more than one worker, read [Caching](https://github.com/ahmedelgamal0/fastapi-permission-management/blob/main/docs/guide/caching.md) first: the in-memory cache is per process.
 - **Fully typed and async.** `mypy --strict` clean, no sync DB calls.
 
 ## Install
