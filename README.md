@@ -216,11 +216,9 @@ uv sync --all-extras
 uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest
 ```
 
-`pytest` enforces a coverage floor, set with `--cov-fail-under` in `pyproject.toml`, so a run that drops coverage fails; a run over a subset of the suite needs `--cov-fail-under=0`.
-
 Work flows through an agent pipeline on GitHub Actions; see
 [PIPELINE.md](https://github.com/ahmedelgamal0/fastapi-permission-management/blob/main/docs/PIPELINE.md).
-Only humans merge pull requests and push release tags.
+Only humans merge pull requests and push release tags. `pytest` enforces the coverage floor set in `pyproject.toml`, so a run over a subset of the suite needs `--cov-fail-under=0`.
 
 ## License
 
