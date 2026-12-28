@@ -12,7 +12,7 @@ license = "MIT"
 authors = [{ name = "Ahmed Elgamal" }]
 keywords = ["fastapi", "permissions", "rbac", "authorization", "roles", "abp"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
     "License :: OSI Approved :: MIT License",
     "Framework :: AsyncIO",
@@ -22,6 +22,7 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Internet :: WWW/HTTP",
     "Topic :: Security",
     "Typing :: Typed",
@@ -112,4 +113,6 @@ ignore_missing_imports = true
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
-addopts = "--cov=fastapi_permission_management --cov-report=term-missing"
+# CI measured 93% (2674 statements, 175 missed) on the 3.10 leg on 2026-12-28, and every leg
+# held 92+ on run 52291620817; the floor sits a point below so small changes do not trip it.
+addopts = "--cov=fastapi_permission_management --cov-report=term-missing --cov-fail-under=92"
