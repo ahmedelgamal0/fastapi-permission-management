@@ -24,3 +24,5 @@ setup_permissions(..., cache=RedisPermissionCache.from_url("redis://localhost:63
 ```
 
 If you keep the in-memory cache, treat `ttl` as the maximum time a revoked grant can stay in force and set it accordingly.
+
+One nuance for Redis: the TTL is set on the hash and refreshed on every write, so entries can outlive `ttl` until the hash goes idle. That does not change invalidation through `PermissionManager` or the management API, which drop the hash explicitly; it only matters if you write grants straight to a store and rely on the TTL alone.
